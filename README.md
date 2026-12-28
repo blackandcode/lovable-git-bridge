@@ -1,107 +1,151 @@
 # Lovable Git Bridge
 
-A Claude Code plugin for teams that build features in [Lovable](https://lovable.dev) and keep their production code in a repository of its own, with its own history, rules and reviews.
+A Claude Code plugin for teams that build features in [Lovable](https://lovable.dev), but keep their production code in **another** Git repository.
 
-You review a draft in Lovable and say to Claude Code:
+You review a draft in Lovable and tell Claude Code to deliver it. Claude opens one normal pull or merge request with only this feature. After the merge, it brings production's newest code back into Lovable.
 
-> I reviewed and approve "Customer filters" for ACME-142. Accept it and deliver it.
+## The two repositories
 
-Claude brings the newest production code into Lovable, has Lovable accept exactly this draft, and opens one ordinary pull or merge request that holds only this feature. After the merge, everything that production accepted goes back into Lovable, with the changes of the reviewers. Your next draft builds on it.
+You need both on your computer. This README calls them:
 
-- **Several drafts in parallel, one delivery at a time.** Other drafts, and work of others on Lovable main, never slip into a request.
-- **Production sees nothing special.** No files, no commits and no branches of Lovable or of this plugin. The two histories stay unrelated.
-- **Nothing is overwritten.** The bridge remembers what both sides had in common and lets Git merge the differences. When both changed the same place, it stops and asks.
-- **It can be interrupted at any time.** Every step is recorded. "Resume" goes on from the last one that is certain, also on another machine.
-- **Any number of projects**, each with its own rules and checks.
+| Name here | What it is | Where it comes from |
+| --- | --- | --- |
+| `my-app-lovable` | **The Lovable repository.** Lovable writes your app into it | The GitHub repository that you connected in Lovable |
+| `my-app-production` | **The production repository.** Your team works, reviews and releases here | Your GitHub or GitLab |
 
-## Install
+> **Always open Claude Code in `my-app-lovable`**, for the setup and for daily work. You never have to open it in the production repository. Nothing of this plugin is added there.
+
+## Before you start
+
+- Git 2.38 or newer and Python 3.9 or newer, on Linux, macOS or Windows with WSL
+- `gh` for GitHub or `glab` for GitLab, signed in. Without them the plugin pushes the branch, and you open the request yourself
+- Your Lovable project is connected to GitHub (in Lovable, in the Git settings of the project)
+- You are allowed to share your production code with Lovable
+
+## Setup
+
+You do this once for each app.
+
+### 1. Install the plugin
+
+In a terminal, in any folder:
 
 ```sh
 claude plugin marketplace add blackandcode/lovable-git-bridge
 claude plugin install lovable-git-bridge@lovable-git-bridge
-claude plugin install lovable@claude-plugins-official      # Lovable's own tools, for drafts
+claude plugin install lovable@claude-plugins-official
 ```
 
-You need Git 2.38 and Python 3.9 on Linux, macOS or WSL, and for requests `gh` (GitHub) or `glab` (GitLab), signed in. Without them the bridge pushes the branch and you open the request yourself.
+The third one is Lovable's own plugin. Claude uses it to see and accept your drafts.
 
-## Set up a project
+### 2. Have both repositories on your computer
 
-Open Claude Code in your clone of the repository that Lovable syncs:
-
-```
-/lovable-git-bridge:setup acme
-```
-
-Claude finds out what it can, asks for the rest, compares both repositories with you, and records the common starting point. No branch is changed. Repeat it for every further project.
-
-By hand it is:
+Skip this if you have them already. Use your own addresses:
 
 ```sh
-lovable-git-bridge project add acme --lovable ~/code/acme-lovable --production ~/code/acme
-lovable-git-bridge compare
-lovable-git-bridge adopt
+cd ~/projects
+git clone https://github.com/YOUR-NAME/my-app-lovable.git
+git clone https://github.com/YOUR-TEAM/my-app-production.git
 ```
 
-Your projects are saved in `~/.lovable-git-bridge/projects.json`, outside the plugin, so updates do not touch them. The rules and checks of a project are also kept in its record, so a second machine or developer gets the same ones. [All settings](skills/setup/references/settings.md).
+### 3. Open Claude Code in the Lovable repository
 
-## Use it
+```sh
+cd ~/projects/my-app-lovable
+claude
+```
+
+Type `/mcp` and sign in to Lovable.
+
+### 4. Connect the two
+
+Type this in Claude Code, with your own name and folder:
+
+```
+/lovable-git-bridge:setup my-app. The production repository is in ~/projects/my-app-production
+```
+
+`my-app` is a name that you choose for this connection: small letters, digits and dashes.
+
+Claude looks at both repositories, asks what it cannot find out, for example which checks must pass, and shows you where they differ. The setup changes no code and opens no request.
+
+### 5. Check that it works
+
+Ask in the same place:
+
+> Where did we stop?
+
+Claude names your project and says that no delivery is in progress. You are ready.
+
+## Daily use
+
+Open Claude Code in `my-app-lovable` and say what you want. "Customer filters" stands for the name of your draft in Lovable.
 
 | You say | What happens |
 | --- | --- |
+| "I reviewed Customer filters. Accept and deliver it" | Lovable accepts the draft, and a request with only this feature is opened in production |
+| "… and merge it as soon as you can" | The same, and it merges when all required approvals and checks are there |
 | "Prepare Customer filters for review" | Lovable gets the newest production code, and you see the draft on it. Nothing is accepted |
-| "I reviewed Customer filters. Accept and deliver it" | The whole way, up to the open request |
-| "… and merge it as soon as you can" | The same, and it merges when everything required is there |
-| "Where did we stop?" | The last certain step, and what it waits for |
-| "Resume the delivery" | Goes on from there |
-| "Sync the latest production changes into Lovable" | Only that direction |
-| "Deliver everything on Lovable main" | Without a draft, for work that was made on main |
+| "Where did we stop?" | Shows the last step and what it waits for |
+| "Resume the delivery" | Goes on. **Say this after the request was merged**, so that Lovable gets the result |
+| "Bring the newest production code into Lovable" | Only that. No draft is accepted |
+| "Deliver everything on Lovable main" | For work that was made without a draft |
 
-The skills are `/lovable-git-bridge:setup`, `:deliver`, `:sync` and `:status`. They use the command `lovable-git-bridge`, which Claude has while the plugin is enabled. Setup offers to allow this command and its working folder, so that Claude Code does not ask you for each step. For your own terminal, clone this repository and add its `bin` folder to your path.
+A usual day:
 
-## How it works
+1. You build and review a draft in Lovable.
+2. You say: "I reviewed Customer filters. Accept and deliver it."
+3. Your team reviews and merges the request in production, as always.
+4. You say: "Resume the delivery." Lovable now has what production accepted.
+5. You deliver the next draft.
 
-```mermaid
-flowchart LR
-  P[Production main] -->|import: complete shared state| L[Lovable main]
-  L -->|starting point is recorded| A[Draft is accepted once]
-  A -->|only the difference since then| B[Branch from the newest production]
-  B --> R[One pull or merge request]
-  R -->|review and merge by your team| P
+You can work on many drafts at the same time. They are delivered one after the other.
+
+## More than one app
+
+Do steps 2 to 4 again for the next app, in **its** Lovable repository and with another name:
+
+```
+cd ~/projects/other-app-lovable
+claude
+/lovable-git-bridge:setup other-app. The production repository is in ~/projects/other-app-production
 ```
 
-More in [how it works](docs/how-it-works.md). The [functional specification](docs/functional-specification.md) has the scenarios that it was built for, and [known problems](docs/known-problems.md) has everything that went wrong on the way and what prevents it now.
+The folder in which you open Claude Code decides which app is meant. "How are all my projects doing?" shows all of them.
 
-## Safety
+## Questions
 
-- Never pushes to production's main branch, never forces a push, never rewrites a published commit.
-- Accepts a draft only after your explicit approval of exactly this one, and never twice. Without your words in the record, the bridge does not begin.
-- Works in folders of its own. Your clones are never switched, reset or cleaned. Only when the Lovable clone is clean and on its main branch does it follow a push, as with `git pull`.
-- What you leave out of a request on purpose stays in Lovable. What a reviewer takes out leaves Lovable too.
-- Does nothing when a main branch no longer contains the commit where both sides were in step: that is the wrong repository, or a rewritten history.
-- Secrets, CI files, `.lovable/` and personal settings of editors and agents never travel, even if they are committed.
-- Asks before the live backend changes: Lovable applies a draft's database changes when the draft is accepted.
+**Where are my settings?** In `~/.lovable-git-bridge/projects.json`, not in your repositories. To change something, tell Claude, for example: "Never share the folder docs/internal for my-app." [All settings](skills/setup/references/settings.md)
 
-Two repositories do not make sharing legal: check that your production code may be used with Lovable before you connect it.
+**Is something stored in my repositories?** Not in production. The Lovable repository gets a hidden record of the deliveries, which is no branch and no file. So you can go on from another computer. If your Lovable repository is public, tell Claude during the setup to keep the record on your computer.
 
-## Limits
+**What is never copied?** Secrets such as `.env`, CI files, `.lovable/` and personal settings of editors. You can add more.
 
-- The bridge does not watch a request in the background. Say "resume" or "status".
-- Lovable does not run migrations or deploy functions that arrive by Git. The bridge tells you when an import brings some.
-- Submodules do not travel. Git LFS files travel as pointers only.
-- `lovable-git-bridge engine`, for repositories without a known starting point, needs Bash 4.4 and rsync.
+**What if both sides changed the same place?** Claude shows it and asks when it matters. Nothing is overwritten silently.
 
-## Development
+**Can it break production?** It never pushes to the main branch of production and never forces a push. Your team's reviews and rules stay as they are.
+
+**Does it accept drafts by itself?** No. Only after you approved exactly this draft. Lovable makes database changes live at that moment, so Claude tells you about them before.
+
+**Does it watch my request?** No. Say "resume" or "where did we stop?".
+
+**Can I try it without risk?** Yes, with an invented project and a simulated Lovable:
 
 ```sh
-python3 tests/practice.py ~/practice  # a practice project, to try the whole way without any risk
-python3 tests/run.py                  # the scenarios, with real repositories
-python3 tests/simulate.py             # random work on both sides, every value is tracked
-python3 tests/fuzz.py                 # the same with files and folders that move
-python3 tests/interrupt.py            # stops a delivery at any moment, and goes on
-bash tests/engine/run-cases.sh        # the history-based engine
-python3 tests/engine/simulate.py
-claude --plugin-dir .                 # try the plugin without installing it
-claude plugin validate --strict .
+git clone https://github.com/blackandcode/lovable-git-bridge.git
+python3 lovable-git-bridge/tests/practice.py ~/practice
 ```
 
-A mistake is first written down as a failing test, then corrected, then added to [known problems](docs/known-problems.md). For a release, raise `version` in `.claude-plugin/plugin.json` and `lib/bridge/__init__.py`, and describe it in the [changelog](CHANGELOG.md): Claude Code updates installed plugins only when the version changes.
+It prints how to go on.
+
+## Good to know
+
+- Lovable does not run database migrations that arrive by Git. Claude tells you when production brings some.
+- Git submodules are not copied, and Git LFS files only as pointers.
+
+## Read more
+
+- [How it works](docs/how-it-works.md)
+- [Known problems and what prevents them](docs/known-problems.md)
+- [Functional specification](docs/functional-specification.md)
+- [Changing the plugin](docs/development.md)
