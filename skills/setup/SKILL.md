@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Connects a Lovable project with a production repository, once per project, and changes or removes such a connection later. Use when the developer wants to set up Lovable Git Bridge, add another project, change its target branch, checks or rules for what is never shared, or when a command says that no project or no starting point is known.
+description: Connects a Lovable project with a production repository, once per project, and changes or removes such a connection later. Use when the developer wants to set up Lovable Git Bridge, add another project, rename one, change its target branch, checks or rules for what is never shared, or when a command says that no project or no starting point is known.
 argument-hint: "[project name]"
 ---
 
@@ -67,4 +67,5 @@ Offer one thing more: Claude Code asks before it runs a new command or edits a f
 - Another project: the same steps with another name. The folder you are in decides which project a command is about; `--project NAME` says it explicitly.
 - Change something: `lovable-git-bridge project set acme production.merge squash`. It holds for every machine that uses the record; a machine with other settings is told so.
 - Another target branch, or a repository that moved: `project set`, then `compare` and `adopt --again`, if the bridge says that the last common commit is not there.
+- Another name: `lovable-git-bridge project rename acme shop`. Settings, record and open work stay, also during a delivery. Do not remove and add a project for that. The name belongs to this machine; another one can use its own.
 - Forget a project: `lovable-git-bridge project remove acme`. Repositories and record stay. Connected again, it goes on where it was.

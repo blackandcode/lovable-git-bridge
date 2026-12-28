@@ -662,6 +662,107 @@ class Setup(Case):
         w.bridge("project", "add", "acme", "--lovable", w.root / "lovable", "--production", w.root / "production")
         self.assertIn("Customer filters (done)", w.bridge("status"))  # the record is in the repository, not in the plugin
 
+    def test_a_project_is_connected_again_with_a_settings_file(self):
+        w = self.w
+        w.bridge("project", "set", "acme", "checks.lovable", '["true"]')
+        w.bridge("project", "set", "acme", "checks.production", '["true"]')
+        w.bridge("project", "remove", "acme")
+        profile = w.root / "profile.json"
+        profile.write_text(json.dumps({"production": {"merge": "squash"}, "checks": {"production": ["true", "echo again"]}}), encoding="utf-8")
+        w.bridge("project", "add", "renamed", "--lovable", w.root / "lovable", "--production", w.root / "production", "--profile", profile)
+        out = w.bridge("project", "show", "renamed")
+        settings = json.loads(out[:out.index("\nNever carried")])["renamed"]
+        self.assertEqual(settings["checks"], {"lovable": ["true"], "production": ["true", "echo again"]})  # given goes first, the rest is from the record
+        self.assertEqual(settings["production"]["merge"], "squash")
+
+    def test_a_failed_connection_leaves_nothing_behind(self):
+        w = self.w
+        w.bridge("project", "remove", "acme")
+        out = w.python("""
+            from bridge.state import State
+            from bridge import BridgeError
+            from bridge.cli import main
+            def broken(*_, **__): raise BridgeError("the record cannot be read")
+            State.refresh = broken
+            main(["project", "add", "acme", "--lovable", "../lovable", "--production", "../production"])
+        """)
+        self.assertIn("the record cannot be read", out)
+        self.assertIn("No project is connected yet", w.bridge("project", "list"))
+
+    def test_a_project_gets_another_name(self):
+        w = self.w
+        w.bridge("project", "set", "acme", "private", '["project-x"]')
+        before = json.loads(w.bridge("project", "show").split("\nNever carried")[0])["acme"]
+        self.assertIn("is now called shop", w.bridge("project", "rename", "acme", "shop"))
+        self.assertEqual(json.loads(w.bridge("project", "show").split("\nNever carried")[0]), {"shop": before})
+        self.assertFalse(w.work.exists())
+        self.assertIn("shop: Lovable", w.bridge("status"))
+        self.assertIn("there is no project acme", w.bridge("status", "--project", "acme", code=2))
+
+    def test_another_name_in_the_middle_of_a_delivery(self):
+        w = self.w
+        w.draft("Customer filters", FILTERS)
+        w.bridge("start", "Customer filters", "--approval", "yes")
+        w.bridge("accepting")
+        w.accept("Customer filters")
+        w.bridge("accepted", "--to", w.head("github.git"))
+        w.bridge("branch", "feature/filters")
+        w.lovable_push(w.edit("lovable", "docs/guide.md", "Second part.", "Second part, from Lovable."))
+        w.production_changes(w.edit("production", "docs/guide.md", "Second part.", "Second part, from production."))
+        w.bridge("import", code=1)
+        w.write(w.work / "lovable", {"docs/guide.md": "decided\n"})
+        w.bridge("project", "rename", "acme", "shop")
+        work = w.home / "bridge/work/shop"
+        self.assertEqual(w.git(work / "production", "diff", "--staged", "--name-only"), "src/filters.tsx")  # nothing is lost
+        for side in ("lovable", "production"):
+            self.assertIn(str(work / side), w.git(w.root / side, "worktree", "list"))
+            self.assertNotIn(str(w.work), w.git(w.root / side, "worktree", "list"))
+        self.assertIn(str(work / "production"), w.bridge("status"))
+        w.bridge("import", "--continue")
+        self.assertEqual(w.read("github.git", "docs/guide.md"), "decided\n")
+        w.git(work / "production", "commit", "-q", "-m", "Add filters")
+        w.bridge("check")
+        w.bridge("submit", "--title", "Filters", "--merge", "now")
+        w.bridge("finish")
+        self.assertEqual(w.request_files(1), ["src/filters.tsx"])
+
+    def test_another_name_after_an_interruption(self):
+        """The folder has the new name already, the list of projects not yet."""
+        w = self.w
+        w.draft("Customer filters", FILTERS)
+        w.deliver("Customer filters", "feature/filters", merge="none")
+        w.work.rename(w.home / "bridge/work/shop")
+        w.bridge("project", "rename", "acme", "shop")
+        self.assertEqual(w.git(w.home / "bridge/work/shop/production", "status", "--short"), "")
+        w.bridge("submit", "--merge", "now")
+        w.bridge("finish")
+        self.same()
+
+    def test_names_that_are_refused(self):
+        w = self.w
+        w.git(w.root, "clone", "-q", w.root / "github.git", "other")
+        w.bridge("project", "add", "other", "--lovable", w.root / "other", "--production", w.root / "production")
+        for names, words in ((("acme", "other"), "already"), (("acme", "acme"), "already"), (("acme", "My App"), "small letters"), (("nobody", "shop"), "no project nobody")):
+            self.assertIn(words, w.bridge("project", "rename", *names, code=2))
+        logs = w.home / "bridge/work/shop/logs"
+        logs.mkdir(parents=True)
+        (logs / "kept.patch").write_text("somebody's work")
+        w.draft("Customer filters", FILTERS)
+        w.bridge("start", "Customer filters", "--approval", "yes")
+        w.bridge("accepting")
+        w.bridge("accepted", "--to", w.accept("Customer filters"))
+        w.bridge("branch", "feature/filters")
+        self.assertIn("in the way", w.bridge("project", "rename", "acme", "shop", code=2))
+        self.assertTrue((logs / "kept.patch").exists())
+        self.assertIn("acme: Lovable", w.bridge("status"))
+
+    def test_another_name_while_a_clone_is_gone(self):
+        w = self.w
+        (w.root / "production").rename(w.root / "moved")
+        w.bridge("project", "rename", "acme", "shop")
+        w.bridge("project", "set", "shop", "production.path", w.root / "moved")
+        self.assertIn("shop: Lovable", w.bridge("status"))
+
     def test_another_target_branch(self):
         w = self.w
         w.git(w.root / "colleague", "push", "-q", "origin", "main:develop")

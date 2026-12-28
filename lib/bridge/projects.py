@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 
 from . import BridgeError
@@ -79,6 +80,11 @@ GROUPS = ("lovable", "production", "checks")  # settings with settings of their 
 
 def home():
     return Path(os.environ.get("LOVABLE_GIT_BRIDGE_HOME") or Path.home() / ".lovable-git-bridge").expanduser()
+
+
+def _need_name(name):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
+        raise BridgeError(f"a project name has small letters, digits and dashes: {name}")
 
 
 def _merged(defaults, given, where=""):
@@ -171,17 +177,44 @@ class Projects:
         fresh.write_text(json.dumps({"schema": SCHEMA, "projects": self.all}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         os.replace(fresh, self.file)
 
-    def put(self, name, settings):
-        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
-            raise BridgeError(f"a project name has small letters, digits and dashes: {name}")
+    def checked(self, name, settings):
+        """The project with these settings, if everything about it is right. Nothing is saved."""
+        _need_name(name)
         project = Project(name, settings)
         check(project)
         for other, theirs in self.all.items():
             if other != name and Path(theirs["lovable"]["path"]).resolve() == project.lovable.path.resolve():
                 raise BridgeError(f"{project.lovable.path} already belongs to the project {other}")
+        return project
+
+    def put(self, name, settings):
+        project = self.checked(name, settings)
         self.all[name] = settings
         self.save()
         return project
+
+    def rename(self, project, name):
+        """Another name, on this machine. The folder that the bridge works in moves along, with everything that is open there."""
+        _need_name(name)
+        if name in self.all:
+            raise BridgeError(f"a project is already called {name}")
+        folders = home() / "work"
+        old, new = folders / project.name, folders / name
+        open_ones = [side for side in ("lovable", "production") if (old / side).exists()]
+        for side in open_ones:
+            if not project.side(side)[0].path.is_dir():
+                raise BridgeError(f"work is open in {old / side}, and {project.side(side)[0].path} is not there; correct {side}.path first")
+        if new.exists() and (open_ones or (old / "logs").exists()):
+            raise BridgeError(f"{new} is in the way; look at what is in it, and move or delete it first")
+        if new.exists():  # it moved before, and then the machine was switched off
+            shutil.rmtree(old, ignore_errors=True)
+        elif old.exists():
+            os.replace(old, new)
+        for side in ("lovable", "production"):
+            if (new / side).exists():
+                project.side(side)[0]("worktree", "repair", str(new / side))
+        self.all = {name if known == project.name else known: settings for known, settings in self.all.items()}
+        self.save()
 
     def get(self, name=None, folder=None):
         """By name, or by the repository that the command is started in."""

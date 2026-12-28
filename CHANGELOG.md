@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- New: `lovable-git-bridge project rename OLD NEW` gives a connected project another name. Settings, delivery record and open work are kept, also in the middle of a delivery. In Claude Code: "Rename the project my-app to shop"
+- Fixed: `project add` with a settings file stopped with `TypeError: 'list' object is not a mapping` when the project had been connected before
+- Fixed: when `project add` fails, no half-connected project is left behind
+
 ## 0.1.0
 
 First version.

@@ -117,6 +117,15 @@ The folder in which you open Claude Code decides which app is meant. "How are al
 
 **Where are my settings?** In `~/.lovable-git-bridge/projects.json`, not in your repositories. To change something, tell Claude, for example: "Never share the folder docs/internal for my-app." [All settings](skills/setup/references/settings.md)
 
+**Can I rename a project?** Yes. Tell Claude: "Rename the project my-app to shop." Nothing else changes, and open work stays.
+
+**How do I get a new version?** In a terminal, then restart Claude Code:
+
+```sh
+claude plugin marketplace update lovable-git-bridge
+claude plugin update lovable-git-bridge@lovable-git-bridge
+```
+
 **Is something stored in my repositories?** Not in production. The Lovable repository gets a hidden record of the deliveries, which is no branch and no file. So you can go on from another computer. If your Lovable repository is public, tell Claude during the setup to keep the record on your computer.
 
 **What is never copied?** Secrets such as `.env`, CI files, `.lovable/` and personal settings of editors. You can add more.

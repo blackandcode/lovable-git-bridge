@@ -90,6 +90,10 @@ def parser():
     one.add_argument("key", help="for example production.merge, never or checks.production")
     one.add_argument("value", help="text, or JSON for a list")
     one.set_defaults(run=project_set)
+    one = projects.add_parser("rename", help="give a project another name on this machine; open work moves along")
+    one.add_argument("name")
+    one.add_argument("new", metavar="NEW")
+    one.set_defaults(run=project_rename)
     one = projects.add_parser("remove", help="forget a project; its repositories and its delivery record stay")
     one.add_argument("name")
     one.set_defaults(run=project_remove)
@@ -222,7 +226,7 @@ def _put(settings, key, value):
 
 def _over(under, given):
     """Settings that were given, and for all others those from the record."""
-    return {**under, **{key: _over(under.get(key, {}), value) if key in GROUPS else value for key, value in given.items()}}
+    return {**under, **{key: {**under.get(key, {}), **value} if key in GROUPS else value for key, value in given.items()}}
 
 
 def _read(name):
@@ -248,11 +252,12 @@ def project_add(options):
     for pair in options.set:
         key, _, value = pair.partition("=")
         _put(settings, key, _value(value))
-    project = projects.put(options.name, settings)
-    print(f"{options.name} is connected: {project.lovable.path} → {project.production.path}\nSaved in {projects.file}.")
-    data = Bridge(project).state.refresh().data
+    data = Bridge(projects.checked(options.name, settings)).state.refresh().data
     if data.get("settings"):
-        projects.put(options.name, _over({key: value for key, value in data["settings"].items() if key in DEFAULTS}, settings))
+        settings = _over({key: value for key, value in data["settings"].items() if key in DEFAULTS}, settings)
+    project = projects.put(options.name, settings)  # only now, so that a failure leaves nothing behind
+    print(f"{options.name} is connected: {project.lovable.path} → {project.production.path}\nSaved in {projects.file}.")
+    if data.get("settings"):
         print("It was connected before. Its rules and checks are taken from its record; what you gave now goes first.")
     there = host.of(project)
     print(f"Requests: {there.word}s on {there.server}." if there else "Requests are opened by hand: the host is not GitHub or GitLab, or the tool for it is missing (gh, glab).")
@@ -287,6 +292,17 @@ def project_set(options):
     remote = me.project["lovable"]["remote"]
     if options.key == "share" and not me.project["share"] and me.project.lovable.try_line("ls-remote", remote, REF):
         print(f"What was shared so far is still on the remote. To remove it, in {me.project.lovable.path}: git push {remote} :{REF}")
+
+
+def project_rename(options):
+    projects = Projects()
+    project = projects.get(options.name)
+    if project.lovable.path.is_dir() and project.production.path.is_dir():
+        with Bridge(project).state.only_me():
+            projects.rename(project, options.new)
+    else:
+        projects.rename(project, options.new)
+    print(f"{options.name} is now called {options.new}. Its settings, its record and all open work are as they were.")
 
 
 def project_remove(options):

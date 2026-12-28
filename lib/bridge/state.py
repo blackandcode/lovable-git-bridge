@@ -117,6 +117,7 @@ class State:
     def save(self, message, base=None, start=""):
         """`base` is a new set of files that Lovable main is known to have from production. `start` is a tree that a delivery
         begins with; it stays reachable through this commit."""
+        self.data["project"] = self.project.name  # it can have another name now
         self._keep_small()
         blob = self.git.write_blob((json.dumps(self.data, indent=1, ensure_ascii=False) + "\n").encode("utf-8", "surrogateescape"))
         tree = self.git.write_tree(base, self.files.scratch) if base is not None else self.base_tree()
