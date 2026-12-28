@@ -1,0 +1,10 @@
+{
+  "name": "lovable-git-bridge",
+  "displayName": "Lovable Git Bridge",
+  "version": "0.1.0",
+  "description": "Delivers reviewed Lovable drafts to your production repository as ordinary pull or merge requests, and brings accepted production changes back into Lovable. Both repositories keep their own history.",
+  "author": { "name": "blackandcode", "url": "https://github.com/blackandcode" },
+  "homepage": "https://github.com/blackandcode/lovable-git-bridge",
+  "repository": "https://github.com/blackandcode/lovable-git-bridge",
+  "keywords": ["lovable", "git", "github", "gitlab", "pull-request", "merge-request", "sync"]
+}

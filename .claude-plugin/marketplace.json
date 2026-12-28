@@ -1,0 +1,12 @@
+{
+  "name": "lovable-git-bridge",
+  "owner": { "name": "blackandcode", "url": "https://github.com/blackandcode" },
+  "description": "Lovable Git Bridge for Claude Code",
+  "plugins": [
+    {
+      "name": "lovable-git-bridge",
+      "source": "./",
+      "description": "Delivers reviewed Lovable drafts to your production repository as ordinary pull or merge requests, and brings accepted production changes back into Lovable."
+    }
+  ]
+}

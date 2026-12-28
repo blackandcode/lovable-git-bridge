@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Starts the bridge from the plugin folder, wherever Claude Code has put it."""
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True  # the plugin folder is replaced on update and may be read-only
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from bridge.cli import main  # noqa: E402
+
+sys.exit(main())
