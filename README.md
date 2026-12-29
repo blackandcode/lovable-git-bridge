@@ -91,6 +91,8 @@ Open Claude Code in `my-app-lovable` and say what you want. "Customer filters" s
 | "Bring the newest production code into Lovable" | Only that. No draft is accepted |
 | "Deliver everything on Lovable main" | For work that was made without a draft |
 
+[All commands](docs/user-manual/commands.md) has more to say, for example when a request was rejected.
+
 A usual day:
 
 1. You build and review a draft in Lovable.
@@ -116,6 +118,8 @@ The folder in which you open Claude Code decides which app is meant. "How are al
 ## Questions
 
 **Where are my settings?** In `~/.lovable-git-bridge/projects.json`, not in your repositories. To change something, tell Claude, for example: "Never share the folder docs/internal for my-app." [All settings](skills/setup/references/settings.md)
+
+**Why is there a copy of my production repository in `~/.lovable-git-bridge/work`?** The bridge prepares each delivery there, so that it never touches the files you have open. It is removed when the delivery is finished. [The work folder](docs/user-manual/work-folder.md)
 
 **Can I rename a project?** Yes. Tell Claude: "Rename the project my-app to shop." Nothing else changes, and open work stays.
 
@@ -154,7 +158,10 @@ It prints how to go on.
 
 ## Read more
 
-- [How it works](docs/how-it-works.md)
-- [Known problems and what prevents them](docs/known-problems.md)
-- [Functional specification](docs/functional-specification.md)
-- [Changing the plugin](docs/development.md)
+To use the plugin:
+
+- [All commands](docs/user-manual/commands.md), what they do, and what to say to Claude for each
+- [All settings](skills/setup/references/settings.md)
+- [The work folder](docs/user-manual/work-folder.md)
+
+To change the plugin: [Development](docs/development/README.md)

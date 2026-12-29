@@ -102,6 +102,6 @@ If there is none, `lovable-git-bridge compare` reads from both histories who has
 
 ## The bridge itself does something wrong
 
-Stop there. Do not repair it with `reset`, a forced push or files copied by hand: everything that is committed or recorded is safe, and `lovable-git-bridge status` still shows it. Look into [known problems](../../../docs/known-problems.md).
+Stop there. Do not repair it with `reset`, a forced push or files copied by hand: everything that is committed or recorded is safe, and `lovable-git-bridge status` still shows it. Look into [known problems](../../../docs/development/known-problems.md).
 
 If it is new, tell the developer the command, its output and what should have happened, and offer to correct it in a clone of the plugin's repository: first a test in `tests/test_scenarios.py` that fails for this reason, then the correction, then a row in known problems. So nobody gets into the same position again.

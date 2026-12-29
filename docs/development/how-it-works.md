@@ -21,6 +21,25 @@ The files of one side go to the other in commits that have no parent in either r
 
 Rules decide what travels. They are applied to both states before they are compared, so a file that stays on one side never looks deleted on the other. A block in a shared file that belongs to Lovable, such as the one in `AGENTS.md`, is cut out in the same way.
 
+In the code, this is `Files.carry` and `Files.put_on`:
+
+1. List the files of a commit and take out those that never travel, such as `.env`, CI files and `.lovable/`.
+2. Make two commits: the files before the change and the files after it.
+3. Fetch them from the one clone on this computer into the other. The temporary name `refs/lovable-git-bridge/carry/…` is deleted right afterwards. What an interrupted command left behind, the next one removes.
+4. Apply the difference between the two in the worktree.
+
+### Scratch files
+
+Helper files are in `~/.lovable-git-bridge/work/NAME/scratch`:
+
+| Name | What it is | How long it stays |
+| --- | --- | --- |
+| `rules-…` | An empty Git repository that holds one list of rules | Until you delete it |
+| `index-…` | A temporary Git index, to put a set of files together without touching a real one | Less than a second |
+| `tmp…` | A folder to merge the text of one file, or a `rules-…` folder that is being made | Less than a second |
+
+The rules for what never travels are written like a `.gitignore`. The bridge does not imitate them, it asks Git, with `git check-ignore`. In a real repository, its own `.gitignore` would have a say as well, so the bridge asks in an empty one that knows only this list, in `.git/info/exclude`. There is one for each different list: what never travels, what is a secret, what counts as backend, `ask_first`, and each path in `notes`. The name is a hash of the list.
+
 ## The record
 
 `refs/lovable-git-bridge/state` in the Lovable repository holds the base, the rules of the project and every delivery: the draft, the approval, the commits before and after it, the branch, the checks, the request and its outcome. Every change is a commit on the one before, so nothing is lost, and `git log refs/lovable-git-bridge/state` shows what happened.
@@ -47,7 +66,7 @@ A person can leave something out of a request on purpose, such as a preview plug
 
 At the first setup nothing is recorded. `compare` then reads both histories: a file is out of date only when the other side once had this very version and moved on, to versions that were never here. A file that deliberately went back to an older version does not look out of date; it is a question. `adopt` turns the answers into the first base.
 
-This rule comes from the first generation of the bridge, which worked from histories alone. It is still here as the [engine](../engine/PROCEDURE.md).
+This rule comes from the first generation of the bridge, which worked from histories alone. It is still here as the [engine](../../engine/PROCEDURE.md).
 
 ## Folders
 
@@ -58,4 +77,4 @@ This rule comes from the first generation of the bridge, which worked from histo
 | `skills` | What Claude does with it |
 | `engine` | The history-based copy script and its procedure |
 | `tests` | Scenarios, what attackers found, simulations, a practice project and the cases of the engine |
-| `~/.lovable-git-bridge` | Your projects, the folders the bridge works in, and logs of checks |
+| `~/.lovable-git-bridge` | Your projects, the folders the bridge works in, and logs of checks. [The work folder](../user-manual/work-folder.md) explains each of them |

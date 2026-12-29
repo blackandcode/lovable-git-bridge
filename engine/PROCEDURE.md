@@ -215,7 +215,7 @@ git -C "$G" switch feature/<NAME> && git switch feature/<NAME> && git -C "$G" fe
 
 Do not improvise with `--force`, `reset` or `stash`. Nothing is lost while both repositories are committed.
 
-1. Read [known problems](../docs/known-problems.md); the situation may be there.
+1. Read [known problems](../docs/development/known-problems.md); the situation may be there.
 2. If it is new, rebuild it as a case in `tests/engine/run-cases.sh` until the case fails, then correct the engine or this procedure.
 3. Run both: `bash tests/engine/run-cases.sh` and `python3 tests/engine/simulate.py`.
 4. Add a row to known problems.

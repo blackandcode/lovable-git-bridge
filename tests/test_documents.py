@@ -9,7 +9,7 @@ from pathlib import Path
 from bridge.cli import parser
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCUMENTS = [ROOT / "README.md", *sorted(ROOT.glob("docs/*.md")), *sorted(ROOT.glob("skills/**/*.md")), ROOT / "engine/PROCEDURE.md"]
+DOCUMENTS = [ROOT / "README.md", *sorted(ROOT.glob("docs/**/*.md")), *sorted(ROOT.glob("skills/**/*.md")), ROOT / "engine/PROCEDURE.md"]
 
 
 def spans(text):
@@ -61,7 +61,7 @@ class Documents(unittest.TestCase):
                         self.assertIn(heading, headings)
 
     def test_tests_and_cases_that_are_named(self):
-        text = (ROOT / "docs/known-problems.md").read_text(encoding="utf-8")
+        text = (ROOT / "docs/development/known-problems.md").read_text(encoding="utf-8")
         tests = "".join(file.read_text(encoding="utf-8") for file in ROOT.glob("tests/test_*.py"))
         cases = (ROOT / "tests/engine/run-cases.sh").read_text(encoding="utf-8")
         for name in re.findall(r"`(test_\w+)`", text):
