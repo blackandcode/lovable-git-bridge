@@ -20,6 +20,7 @@ It brings the complete state of production's shared files onto Lovable main: new
 - It says that everything is there: done, no commit is made.
 - It says that files went back to what they were before an import: somebody restored an older version in Lovable, or deleted them. Ask whether that was meant. If not, `import --again FILE FILE` brings production's version in once more.
 - It says that nothing of production's change is in a file: the folder was emptied, then `import --abort` and `import`. Only if the developer wants it left out: `import --continue --without FILE`.
+- It deleted files: name them to the developer. If one is still needed, restore it in Lovable in a draft and deliver that. `never` is for files that belong only into Lovable, and has to be set before the import.
 - It names migrations or functions: Lovable does not run them when they arrive by git. Tell the developer.
 
 Then see whether [Lovable has received the push](${CLAUDE_PLUGIN_ROOT}/skills/deliver/references/lovable.md#has-lovable-received-a-push), and report: up to which production commit, how many files, what was decided.

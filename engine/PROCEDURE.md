@@ -17,7 +17,7 @@ Use it when `lovable-git-bridge compare` and `adopt` are not enough, and go back
 - Branches other than `feature/<NAME>` can be the developer's own work. Do not switch to them, commit on them or delete them.
 - Never use `--force` of the engine, and never copy a file between the repositories yourself: a plain copy of `AGENTS.md` destroys the block that Lovable manages. `--take FILE` copies one file safely.
 - Nothing private goes into production. The engine stops files that hold one of the project's private patterns; branch names, commit messages and the text of the request are up to you.
-- Ask the developer before a file is deleted for good, when history does not tell what both sides wanted, and when a check fails for a reason that this work did not cause. Say what you found and what you recommend. Collect the questions and ask them together.
+- A deleted file travels like a changed one: the engine deletes and stages it on the other side, if nobody changed it there. Name every deleted file in your reports. Ask the developer when somebody may still want one of them, when history does not tell what both sides wanted, and when a check fails for a reason that this work did not cause. Say what you found and what you recommend. Collect the questions and ask them together.
 - Stop, and decide nothing alone, for a conflict in a file that the project lists under `ask_first`.
 
 ## 1. Look, change nothing
@@ -55,14 +55,16 @@ A pull that is refused: stop and ask. The Lovable branch stays on this machine; 
 | --- | --- | --- |
 | `add`, `update` | Only production changed it | Nothing; it is copied |
 | `keep ... (newer in Lovable)`, `(only in Lovable)`, `(made again in Lovable)` | Only Lovable changed it | Nothing; step 5 sends it |
-| `keep ... (deleted in Lovable)` | Lovable deleted it, and step 5 will delete it on production | Ask now, with the other questions |
-| `removed ... (deleted in production)` | Production deleted it | Ask. Yes: `git rm FILE` and commit. No: `--decided FILE`, step 3 |
+| `keep ... (deleted in Lovable)` | Only Lovable deleted it | Nothing; step 5 deletes it on production. If it is to stay: `--take FILE`, and commit |
+| `delete ... (deleted in production)` | Only production deleted it | Nothing; it is deleted here too. If somebody still wants it: `--decided FILE` now, before the next command, and Lovable keeps it |
 | `CONFLICT` | Both have something to lose | Step 3 |
 
 ```sh
-lovable-git-bridge engine from               # copies and stages what only production changed
-git commit -m "Bring in ..."                            # only if something was copied
+lovable-git-bridge engine from               # copies, deletes and stages what only production changed
+git commit -m "Bring in ..."                            # only if something was staged
 ```
+
+A deleted file that turns out to be wanted: before the commit `git restore --staged --worktree -- FILE`, then `--decided FILE`.
 
 ## 3. Conflicts
 
@@ -74,7 +76,7 @@ Every answer ends with `--decided FILE`. It commits the file as it is in Lovable
    | Answer | Command |
    | --- | --- |
    | Both changes | `lovable-git-bridge engine from --merge FILE`, then read the whole file and `git diff --no-index "$G/FILE" FILE`: every `-` line is text that production loses. Places marked `<<<<<<<` are lines that both changed: keep the meaning of both, or ask |
-   | Production's version | `lovable-git-bridge engine from --take FILE`, or `git rm FILE` if production deleted it |
+   | Production's version, also if production deleted it | `lovable-git-bridge engine from --take FILE` |
    | Lovable's version, or it stays deleted | Nothing to do |
    | Something else | Edit the file |
 
@@ -89,7 +91,7 @@ Every answer ends with `--decided FILE`. It commits the file as it is in Lovable
 Special cases:
 
 - `last common` is not certain, or "one side went back to an older version, or deleted or restored the file": find out from both histories what was meant last. Usually this is a question for the developer.
-- "is not a folder", "is a folder", "that git ignores", "git does not show that": something else is in the way. Move, commit or delete it first, after asking.
+- "is not a folder", "is a folder", "that git ignores", "git does not show that", "is not committed": something else is in the way. If the engine says "Run it again", do that first. Otherwise move, commit or delete it, after asking.
 - `bun.lock` is never merged: settle `package.json`, `--take bun.lock`, run the install command of the project, then `--decided bun.lock`.
 - Generated files are never merged either: `--take`, then the project's own command that generates them, then `--decided`.
 
@@ -111,17 +113,16 @@ G=../main
 git -C "$G" switch -c feature/<NAME> && lovable-git-bridge engine to --dry-run
 ```
 
-Expected are only `add`, `update` and `removed`, and conflicts that you decided in step 3. A `keep` or another conflict is work that Lovable has not seen: back to step 2.
+Expected are only `add`, `update` and `delete`, and conflicts that you decided in step 3. A `keep` or another conflict is work that Lovable has not seen: back to step 2.
 
 Production keeps its own `.gitignore`, CI files and `Dockerfile`; they never travel. Compare `diff .gitignore "$G/.gitignore"`. If something that travels relies on a line that production lacks, ask, add it there, and commit it alone before the rest: `git -C "$G" commit -m "..." -- .gitignore`.
 
 ```sh
 G=../main
 lovable-git-bridge engine to                 # with --take FILE for each conflict that you decided
-git -C "$G" rm -- FILE                                  # the removed files, after the developer agreed to the list
 ```
 
-A removed file that is to stay on production goes back to Lovable instead: `lovable-git-bridge engine from --take FILE`, and commit there.
+It copies and deletes. A file under `delete` that is to stay on production goes back to Lovable before this command: `lovable-git-bridge engine from --take FILE`, and commit there.
 
 In `$G`: install from the lockfile without changing it, then run the checks of the project. If something has to be corrected, correct it in Lovable on `feature/<NAME>`, commit, and run the script again. Then commit what the scripts staged, without `-a`, with a message that describes the feature to a developer of production:
 
@@ -162,7 +163,7 @@ lovable-git-bridge engine from --request feature/<NAME> --dry-run
 
 - `git merge` stops: Lovable kept working on the same file. Keep the work of both, or ask, then `git add` and `git commit --no-edit`. Read every file that Git lists as "Auto-merging".
 - The dry run is handled as in steps 2 and 3, here on `main`. A conflict here means that a reviewer and Lovable both changed the file: `--merge`, not `--take`. A file that is kept against a reviewer's deletion can stay listed as "one side went back"; it goes with the next round.
-- Commit what was copied, the checks of the project, `git push`. If the push is refused, Lovable has new commits: `git pull --no-rebase --no-edit`, check again, push.
+- Commit what was staged, the checks of the project, `git push`. If the push is refused, Lovable has new commits: `git pull --no-rebase --no-edit`, check again, push.
 - Final dry runs, both reported: from production only `keep` lines for work that Lovable did since; to production only that work.
 - Then delete the local branches, `git branch -d feature/<NAME>` and `git -C "$G" branch -d feature/<NAME>`, and `git -C "$G" fetch --prune`. After a squash Git refuses `-d`; `-D` is right once the final dry runs are and no commit "was never sent".
 
@@ -176,14 +177,14 @@ When production says that the request has conflicts, when `--ready` says that ma
    git -C "$G" fetch && git -C "$G" switch feature/<NAME> && git -C "$G" pull --no-rebase --no-edit
    git switch feature/<NAME> && lovable-git-bridge engine from --dry-run
    ```
-   If the pull stops with a conflict, merge it by hand, keep the work of both, commit, and go on. Everything in the dry run except `keep` is the work of a reviewer: bring it in as in steps 2 and 3. A `keep` line is work of Lovable that the request does not hold yet, and item 4 will send it. If only the branch moved, go on with item 4.
+   If the pull stops with a conflict, merge it by hand, keep the work of both, commit, and go on. Everything in the dry run except `keep` is the work of a reviewer, deleted files too: bring it in as in steps 2 and 3. A `keep` line is work of Lovable that the request does not hold yet, and item 4 will send it. If only the branch moved, go on with item 4.
 2. **Then main,** on the same Lovable branch, in the same way:
    ```sh
    G=../main
    git -C "$G" fetch && git -C "$G" switch main && git -C "$G" pull --ff-only
    git switch feature/<NAME> && lovable-git-bridge engine from --dry-run
    ```
-   A file that item 1 brought in and that is `removed` now: somebody still wants it. Say so when you ask. Then step 4.
+   A file that item 1 brought in and that is under `delete` now: main deleted it, and a reviewer still wants it. Ask before you run it without `--dry-run`; `--decided FILE` keeps it. Then step 4.
 3. **Merge main into the branch, without a commit:** `git -C "$G" switch feature/<NAME> && git -C "$G" merge --no-ff --no-commit main`. For a conflict:
    - A file that travels: do not merge it by hand, Lovable already holds the decided version. Keep the side of the branch for the moment, `git -C "$G" checkout HEAD -- FILE`, or `git -C "$G" rm FILE` if the branch has none.
    - A file of production alone (`.gitignore`, CI files, `Dockerfile`, whatever the rules of the project name): Lovable does not have it. Merge it by hand, keep the work of both, `git -C "$G" add FILE`.
@@ -192,10 +193,10 @@ When production says that the request has conflicts, when `--ready` says that ma
    ```sh
    G=../main
    lovable-git-bridge engine to
-   git -C "$G" commit --no-edit                         # when only the branch moved: -m "...", and only if something was copied
+   git -C "$G" commit --no-edit                         # when only the branch moved: -m "...", and only if something was staged
    lovable-git-bridge engine to --ready
    ```
-   Still listed and decided by you in items 1 and 2: `--take FILE`, or `git -C "$G" rm FILE` if Lovable has none, and commit. Listed and not decided: work that Lovable has not seen, back to item 1. If that brings nothing new, read the history of the file on both sides and ask.
+   Still listed and decided by you in items 1 and 2: `--take FILE`, also if Lovable has none, and commit. Listed and not decided: work that Lovable has not seen, back to item 1. If that brings nothing new, read the history of the file on both sides and ask.
 5. Checks and push as at the end of step 5, then step 6 again.
 
 ## Production does not answer

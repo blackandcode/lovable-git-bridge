@@ -134,6 +134,8 @@ claude plugin update lovable-git-bridge@lovable-git-bridge
 
 **What is never copied?** Secrets such as `.env`, CI files, `.lovable/` and personal settings of editors. You can add more.
 
+**What happens to a file that production deleted?** It is deleted in Lovable too, and no later delivery brings it back. If Lovable changed it in the meantime, Claude asks you. [New and deleted files](docs/user-manual/new-and-deleted-files.md)
+
 **What if both sides changed the same place?** Claude shows it and asks when it matters. Nothing is overwritten silently.
 
 **Can it break production?** It never pushes to the main branch of production and never forces a push. Your team's reviews and rules stay as they are.
@@ -161,6 +163,7 @@ It prints how to go on.
 To use the plugin:
 
 - [All commands](docs/user-manual/commands.md), what they do, and what to say to Claude for each
+- [New and deleted files](docs/user-manual/new-and-deleted-files.md)
 - [All settings](skills/setup/references/settings.md)
 - [The work folder](docs/user-manual/work-folder.md)
 

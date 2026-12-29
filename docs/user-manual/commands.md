@@ -18,6 +18,7 @@ What you can say to Claude, which command runs then, and what it changes.
 | See all your projects | "How are all my projects doing?" | `status --all` |
 | Get production's newest code into Lovable | "Bring the newest production code into Lovable" | `import` |
 | See how both sides differ | "How do Lovable and production differ?" | `compare` |
+| Get a file back that production deleted | "Restore src/app.ts in Lovable, I still need it", then deliver it. [How](new-and-deleted-files.md#get-a-file-back-that-production-deleted) | `start` to `submit` |
 | Look at a draft before you approve it | "Prepare Customer filters for review" | `start`, `import` |
 | Deliver a draft | "I reviewed Customer filters. Accept and deliver it" | `start` to `submit` |
 | Deliver and merge | "I reviewed Customer filters. Accept and deliver it, and merge it as soon as you can" | The same, with `submit --merge when-ready` |
@@ -82,6 +83,8 @@ Checks Git, Python, `gh`, `glab` and every connected project.
 ### import
 
 Merges what changed in production since the last time into Lovable main, and **pushes it there directly**, without a request. Work that only Lovable has stays. Nothing changes in production.
+
+New, changed, renamed and deleted files all arrive. A file that production deleted is deleted in Lovable too, and no later delivery brings it back. If Lovable changed that file in the meantime, Claude asks you. [New and deleted files](new-and-deleted-files.md)
 
 > "Bring the newest production code into Lovable" · "Sync Lovable with production"
 
@@ -272,7 +275,7 @@ Two computers changed the record of the deliveries without knowing of each other
 
 ### engine
 
-Older copy scripts that work without a recorded starting point, file by file. They write into your own clones, so only use them with the [procedure](../../engine/PROCEDURE.md).
+Older copy scripts that work without a recorded starting point, file by file. They write into your own clones, so only use them with the [procedure](../../engine/PROCEDURE.md). New, changed and deleted files travel. Everything is staged for you to look at, and a file that both sides touched is a question. [More about deleted files](new-and-deleted-files.md#with-the-older-copy-scripts)
 
 > "The record is lost, and compare is not enough. Bring both repositories together with the engine procedure"
 

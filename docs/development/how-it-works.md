@@ -40,6 +40,28 @@ Helper files are in `~/.lovable-git-bridge/work/NAME/scratch`:
 
 The rules for what never travels are written like a `.gitignore`. The bridge does not imitate them, it asks Git, with `git check-ignore`. In a real repository, its own `.gitignore` would have a say as well, so the bridge asks in an empty one that knows only this list, in `.git/info/exclude`. There is one for each different list: what never travels, what is a secret, what counts as backend, `ask_first`, and each path in `notes`. The name is a hash of the list.
 
+## New and deleted files
+
+Without a common state, a file that is only on one side has two possible meanings: this side made it, or the other side deleted it. A copy that cannot tell them apart either leaves deleted files behind or brings them back. The base answers it:
+
+| In the base | Production | Lovable main | Meaning | `import` and `finish` |
+| --- | --- | --- | --- | --- |
+| No | Yes | No | New in production | Add it |
+| No | No | Yes | New in Lovable | Leave it alone |
+| Yes | No | Yes, unchanged | Deleted in production | Delete it |
+| Yes | No | Yes, changed | Deleted there, changed here | Ask |
+| Yes | Yes | No | Deleted in Lovable, not delivered yet | Leave it alone, and ask if production changed it |
+
+Nothing in the code treats a deletion as a special case. It is a part of the difference that `Files.put_on` applies, and Git reports the fourth row, and a change in the fifth, as a conflict between deleted and modified. Three places look at it once more:
+
+- `Bridge._settled`: such a conflict has no marks in the file, so silence is no answer. It needs a `git add` or a `git rm`.
+- `Bridge._dropped`: after an import, every file that production changed or deleted must have arrived.
+- `Bridge.undone`: a file that was restored in Lovable after an import deleted it is named before "everything" is delivered.
+
+The [engine](../../engine/PROCEDURE.md) has no base and reads the same from the histories. The file on one side has to be a version that the other side once had and then deleted, and the side that has it must not have changed it since. A deletion has no second copy to fall back on, so the engine also refuses files that Git has not committed, moves the file away before it compares it with the plan, and stages without a commit. `AGENTS.md` with nothing but the block of Lovable counts as gone: the text can be deleted, and the block stays.
+
+For the user: [new and deleted files](../user-manual/new-and-deleted-files.md).
+
 ## The record
 
 `refs/lovable-git-bridge/state` in the Lovable repository holds the base, the rules of the project and every delivery: the draft, the approval, the commits before and after it, the branch, the checks, the request and its outcome. Every change is a commit on the one before, so nothing is lost, and `git log refs/lovable-git-bridge/state` shows what happened.

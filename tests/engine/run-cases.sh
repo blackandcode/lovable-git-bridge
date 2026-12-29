@@ -30,7 +30,7 @@ says_not() { ! grep -qF -- "$1" out || fail "${2:-the output} should not say «$
 engine() { BRIDGE_LOVABLE="${LOVABLE:-$PWD/lovable}" BRIDGE_PRODUCTION="${PRODUCTION:-$PWD/main}" BRIDGE_RULES="${RULES_FILE:-$root/rules}" bash "$tool/sync.sh" "$@"; }
 from() { engine from "$@" > out 2>&1; code=$?; }
 to() { engine to "$@" > out 2>&1; code=$?; }
-differ_in_nothing() { to --dry-run; says "0 to copy, 0 removed in the source, 0 kept, 0 in conflict" "the last run"; }
+differ_in_nothing() { to --dry-run; says "0 to copy, 0 to delete, 0 kept, 0 in conflict" "the last run"; }
 lines() { seq 1 "${1:-30}"; }
 
 # Two repositories with the same files: lovable (with the scripts, the link and the Lovable block) and main,
@@ -106,10 +106,62 @@ case_deleted_here_changed_there_is_a_question() {
   from; is $code 1 exit; says "deleted in Lovable, changed in production"; [[ ! -e lovable/other.txt ]] || fail "the deleted file came back"
   to; is $code 1 exit; says "deleted in Lovable, changed in production"; is "$(cat main/other.txt)" changed "main file"
 }
-case_deletion_is_listed_and_never_carried_out() {
+case_a_deletion_travels_like_a_change() {
   pair; git -C lovable rm -q other.txt; commit lovable
-  to; is $code 0 exit; says "removed   other.txt (deleted in Lovable)"; [[ -e main/other.txt ]] || fail "a file was deleted"
   from; is $code 0 exit; says "keep      other.txt (deleted in Lovable)"; [[ ! -e lovable/other.txt ]] || fail "the deleted file came back"
+  to --dry-run; is $code 0 "dry run"; says "delete    other.txt (deleted in Lovable)"; says "0 to copy, 1 to delete"; [[ -e main/other.txt ]] || fail "a dry run deleted a file"
+  to; is $code 0 exit; [[ ! -e main/other.txt ]] || fail "the file is still there"; is "$(git -C main status --porcelain)" "D  other.txt" "staged, and nothing else"
+  commit main; differ_in_nothing; from --dry-run; says "0 to copy, 0 to delete, 0 kept"
+}
+case_a_file_that_production_deleted_does_not_come_back() {
+  # Lovable proposes an endpoint, the backend publishes it and removes the proposal. New, changed and deleted files arrive together
+  two; put lovable/calls/proposed-api.yaml "openapi: 3"; commit lovable; git -C main switch -qc feature/a; to; says "add       calls/proposed-api.yaml"; git -C main commit -qm "Propose"; git -C main switch -q main; git -C main merge -q --no-ff -m Merge feature/a
+  git -C main rm -q calls/proposed-api.yaml; put main/src/api.ts published; put main/f.txt changed; commit main "The endpoint is published"
+  from; is $code 0 exit; says "delete    calls/proposed-api.yaml (deleted in production)"; says "2 to copy, 1 to delete"; [[ ! -e lovable/calls ]] || fail "the proposal is still in Lovable"; is "$(cat lovable/src/api.ts lovable/f.txt | tr '\n' ' ')" "published changed " "the new and the changed file"
+  git -C lovable commit -qm "Bring in"; put lovable/later.txt l; commit lovable; git -C main switch -qc feature/b; to; is $code 0 "the way back"; says "1 to copy, 0 to delete, 0 kept"; [[ ! -e main/calls ]] || fail "the proposal came back"
+  # Lovable worked on it meanwhile: a question, in both directions
+  pair_again; git -C main rm -q other.txt; commit main; put lovable/other.txt "still wanted"; commit lovable; from; is $code 1 "changed in Lovable"; says "CONFLICT  other.txt (deleted in production, changed in Lovable)"; is "$(cat lovable/other.txt)" "still wanted" "Lovable's work"
+  to; is $code 1 "the way back is a question too"; [[ ! -e main/other.txt ]] || fail "it came back without a word"
+}
+case_a_deletion_can_be_refused() {
+  # Before the run with --decided, or after it from what is staged. The file can stay listed as "went back", and is never deleted later
+  local when
+  for when in before after; do
+    pair_again; git -C main rm -q other.txt src/deep/c.txt; commit main
+    if [[ $when == before ]]; then from --dry-run; from --decided other.txt; is $code 0 "$when: $(cat out)"; from; else from; is $code 0 "$when: $(cat out)"; git -C lovable restore --staged --worktree -- other.txt; from --decided other.txt; fi
+    git -C lovable diff --staged --quiet || git -C lovable commit -qm "Bring in"
+    is "$(cat lovable/other.txt)" other "$when: the kept file"; [[ ! -e lovable/src ]] || fail "$when: the other deletion"; is "$(git -C lovable status --porcelain)" "" "$when: status"
+    from; says "0 to copy, 0 to delete"; is "$(cat lovable/other.txt)" other "$when: after one more run"; to --take other.txt; is $code 0 "$when: to production"; is "$(cat main/other.txt)" other "$when: back in production"; commit main; differ_in_nothing
+  done
+}
+case_a_deletion_with_unusual_names_and_folders() {
+  pair; local name names=('a b.txt' 'Ћирилица č ć đ.md' '[id].ts' '(group)/-root.tsx' "it's.txt" '#x.txt' 'q"uote.txt' '*.txt' ' lead' 'trail ' '--take' 'deep/er/x.txt'); for name in "${names[@]}"; do put "lovable/$name" "$name"; done
+  ln -s f.txt lovable/link; ln -s nowhere lovable/broken; put lovable/deep/stays.txt s; commit lovable; to; commit main; put main/deep/er/untracked.log mine
+  for name in "${names[@]}" link broken; do git -C lovable --literal-pathspecs rm -q -- "$name"; done; commit lovable; to; is $code 0 exit; says "0 to copy, 14 to delete"
+  for name in "${names[@]}" link broken; do [[ ! -e "main/$name" && ! -L "main/$name" ]] || fail "«$name» is still there"; done
+  is "$(cat main/f.txt | head -1) $(cat main/other.txt main/deep/stays.txt main/deep/er/untracked.log | tr '\n' ' ')" "1 other s mine " "files with other names, and what lies in the folder"; [[ ! -e "main/(group)" ]] || fail "an empty folder is left"
+  rm -r main/deep/er; git -C main commit -qm "Feature"; differ_in_nothing
+}
+case_a_deletion_never_takes_what_git_does_not_have() {
+  pair; git -C lovable rm -q other.txt; commit lovable; put main/other.txt "not committed yet"; to; is $code 1 "changed and not committed"; is "$(cat main/other.txt)" "not committed yet" "the text on disk"
+  pair_again; git -C lovable rm -q other.txt; commit lovable; git -C main update-index --skip-worktree other.txt; put main/other.txt mine; to; is $code 1 "a hidden change"; says "git does not show that"; is "$(cat main/other.txt)" mine "the hidden text"
+  # somebody took the old text by hand, and has not committed it: production does not know the file
+  pair_again; put lovable/n.txt n; commit lovable; git -C lovable rm -q n.txt; commit lovable; put main/n.txt n; to; is $code 1 "an untracked file"; says "it is not committed in production"; is "$(cat main/n.txt)" n "the untracked file"
+  git -C main add n.txt; to; is $code 1 "a file that is only staged"; is "$(cat main/n.txt)" n "the staged file"
+}
+case_a_deletion_while_main_is_merged() {
+  # Lovable took a new file of main and deleted it again. On the branch, only the merge that is not committed yet knows the file
+  world; elsewhere gitlab "echo m > m.txt"; git -C main switch -qc feature/x; put main/own.txt o; commit main; put lovable/own.txt o; commit lovable
+  git -C main switch -q main; git -C main pull -q --ff-only; from; git -C lovable rm -q --cached m.txt; rm lovable/m.txt; put lovable/m.txt m; commit lovable; git -C lovable rm -q m.txt; commit lovable
+  git -C main switch -q feature/x; git -C main merge -q --no-ff --no-commit main > /dev/null 2>&1; to; is $code 0 "exit: $(cat out)"; says "delete    m.txt"; [[ ! -e main/m.txt ]] || fail "still there"
+  git -C main commit -q --no-edit; is "$(git -C main ls-files m.txt)" "" "committed"; differ_in_nothing
+}
+case_a_deletion_while_another_program_holds_the_index() {
+  pair; git -C lovable rm -q other.txt; commit lovable; touch main/.git/index.lock; to; is $code 2 exit; says "not staged, because another git program holds the index"; rm main/.git/index.lock
+  to; is $code 0 "the next run"; is "$(git -C main status --porcelain)" " D other.txt" "deleted, and still to be staged"; git -C main rm -q --cached other.txt; git -C main commit -qm Feature; differ_in_nothing
+}
+case_a_file_that_the_source_only_stopped_tracking() {
+  pair; git -C lovable rm -q --cached other.txt; echo /other.txt >> lovable/.gitignore; commit lovable; to; is $code 0 "exit: $(cat out)"; says "delete    other.txt"; [[ ! -e main/other.txt ]] || fail "still in production"; is "$(cat lovable/other.txt)" other "the local file in Lovable"
 }
 case_restored_file_is_a_question() {
   pair; git -C lovable rm -q other.txt; commit lovable; git -C main rm -q other.txt; commit main
@@ -124,7 +176,7 @@ case_a_rejected_change_stays_rejected_in_the_next_round() {
   # Lovable's side simply wins, and the history must still show that the other version was seen
   pair; git -C lovable rm -q other.txt; commit lovable; put main/other.txt changed; commit main
   from --dry-run; from --decided other.txt; is $code 0 "recording that it stays deleted"; [[ ! -e lovable/other.txt ]] || fail "the file came back"
-  to; is $code 0 "exit after the decision"; says "removed   other.txt"
+  to --dry-run; is $code 0 "exit after the decision"; says "delete    other.txt"
   put lovable/other.txt other; commit lovable "restored later with the old text"
   from; is $code 1 exit; is "$(cat lovable/other.txt)" other "the restored file"
 }
@@ -133,12 +185,13 @@ case_a_rejected_change_stays_rejected_in_the_next_round() {
 
 case_file_becomes_a_folder() {
   pair; git -C lovable rm -q other.txt; put lovable/other.txt/a a; put lovable/z.txt z; commit lovable
-  to; is $code 1 exit; says "other.txt is not a folder in production"; is "$(cat main/other.txt)" other "the file in the way"; is "$(cat main/z.txt)" z "the other file"
-  git -C main rm -q other.txt; commit main; to; is $code 0 "exit after clearing"; is "$(cat main/other.txt/a)" a content; commit main; differ_in_nothing
+  to; is $code 1 exit; says "other.txt is not a folder in production"; is "$(cat main/z.txt)" z "the other file"
+  says "Run it again"; [[ ! -e main/other.txt ]] || fail "the deletion did not travel"; to; is $code 0 "the second run"; is "$(cat main/other.txt/a)" a content; commit main; differ_in_nothing
 }
 case_folder_becomes_a_file() {
   pair; git -C lovable rm -rq src; put lovable/src "now a file"; commit lovable
-  to; is $code 1 exit; says "src is a folder in production"; is "$(cat main/src/deep/c.txt)" c "the file in the folder"
+  to; is $code 1 exit; says "src is a folder in production"; says "Run it again"; to; is $code 0 "the second run"; is "$(cat main/src)" "now a file" content; commit main; differ_in_nothing
+  pair_again; git -C lovable rm -rq src; put lovable/src "now a file"; commit lovable; put main/src/mine.txt mine; commit main; to; to; is $code 1 "a file of production in the folder"; is "$(cat main/src/mine.txt)" mine "it stays"
 }
 case_ignored_file_in_the_way_is_not_overwritten() {
   pair; printf '%s\n' notes.txt >> main/.gitignore; commit main; put main/notes.txt "local and precious"
@@ -222,6 +275,10 @@ case_new_file_saved_while_the_sync_runs_is_kept() {
 case_text_that_is_only_staged_is_safe() {
   pair; put lovable/f.txt v2; commit lovable; put main/f.txt "only staged"; git -C main add f.txt; lines > main/f.txt; to; is $code 1 exit; is "$(git -C main show :f.txt)" "only staged" "the staged text"
 }
+case_text_saved_while_its_file_is_deleted_is_kept() {
+  pair; git -C lovable rm -q other.txt; commit lovable; wrap mv 'echo "typed just now" >> main/other.txt'
+  PATH="$PWD/bin:$PATH" to; is $code 2 exit; says "was changed in production while the engine ran"; is "$(tail -1 lovable/.git/lovable-git-bridge/saved.*/other.txt)" "typed just now" "the saved text"
+}
 case_errors_end_with_2() {
   pair; sed -i 's/rule 1/rule 1 L/' lovable/AGENTS.md; commit lovable; chmod 444 main/AGENTS.md; to; is $code 2 "a file that cannot be written"
 }
@@ -263,6 +320,17 @@ case_agents_conflict_keeps_the_block() {
   settle AGENTS.md; is "$(sed -n 2p lovable/AGENTS.md)" "managed differently" "the block"; is "$(grep -c from lovable/AGENTS.md)" 2 "both changes"
   to; is $code 0 "exit to main"; is "$(grep -c from main/AGENTS.md)" 2 "both changes in main"; is "$(grep -c LOVABLE main/AGENTS.md)" 0 "block in main"; commit main; differ_in_nothing
 }
+case_agents_deleted_in_production_leaves_the_block() {
+  pair; git -C main rm -q AGENTS.md; commit main; from; is $code 0 exit; says "delete    AGENTS.md (deleted in production)"; is "$(cat lovable/AGENTS.md)" "$BLOCK" "the block of Lovable"
+  is "$(git -C lovable status --porcelain)" "M  AGENTS.md" "staged"; commit lovable; differ_in_nothing; from --dry-run; says "0 to copy, 0 to delete, 0 kept, 0 in conflict"
+  put main/AGENTS.md "new rules"; commit main; from; is $code 0 "written again"; is "$(cat lovable/AGENTS.md)" "$BLOCK"$'\n\n'"new rules" "block and text"; commit lovable; differ_in_nothing
+}
+case_agents_text_deleted_in_lovable() {
+  pair; printf '%s\n' "$BLOCK" > lovable/AGENTS.md; commit lovable; to; is $code 0 exit; says "delete    AGENTS.md (deleted in Lovable)"; [[ ! -e main/AGENTS.md ]] || fail "still in production"; commit main; differ_in_nothing
+  # production changed it meanwhile, and the decision is that it stays deleted: the block is not lost
+  pair_again; printf '%s\n' "$BLOCK" > lovable/AGENTS.md; commit lovable; put main/AGENTS.md "changed rules"; commit main; from; is $code 1 "a question"; from --decided AGENTS.md; is $code 0 "decided: $(cat out)"
+  is "$(git -C lovable show HEAD:AGENTS.md)" "$BLOCK" "the block is committed"; is "$(git -C lovable status --porcelain)" "" status; to; is $code 0 "to production"; [[ ! -e main/AGENTS.md ]] || fail "still in production"
+}
 case_agents_as_a_link_is_refused() {
   pair; echo "my notes" > notes.txt; rm main/AGENTS.md; ln -s ../notes.txt main/AGENTS.md; commit main; to --take AGENTS.md; is $code 2 "link in main"; is "$(cat notes.txt)" "my notes" "the file behind the link"
   pair_again; put lovable/CLAUDE.md personal; rm lovable/AGENTS.md; ln -s CLAUDE.md lovable/AGENTS.md; commit lovable; to; is $code 2 "link in Lovable"; is "$(grep -c personal main/AGENTS.md)" 0 "personal settings in main"
@@ -285,18 +353,25 @@ case_agents_damaged_block_stops_everything() {
 
 case_take_refuses_what_it_cannot_do() {
   pair; to --take nothing.txt; is $code 2 "unknown file"; says "do not differ"; to --take f.txt; is $code 2 "equal file"; to --take; is $code 2 "no file"; says "needs a value"
-  git -C lovable rm -q other.txt; commit lovable; to --take other.txt; is $code 2 "deleted file"; says "delete it in production yourself"; [[ -e main/other.txt ]] || fail "deleted"
+  put main/mine.txt mine; commit main; to --take mine.txt; is $code 2 "a file of production alone"; says "Lovable never had this file"; is "$(cat main/mine.txt)" mine "the file of production"
+}
+case_take_of_a_deletion() {
+  pair; git -C lovable rm -q other.txt src/deep/c.txt; commit lovable; put main/other.txt M; put main/src/deep/c.txt M; commit main
+  to --take other.txt; is $code 1 "exit, one conflict is left"; says "delete    other.txt (deleted in Lovable, changed in production)"; [[ ! -e main/other.txt ]] || fail "not deleted"; is "$(cat main/src/deep/c.txt)" M "not named"
+  # and in Lovable, where it is recorded
+  pair_again; git -C main rm -q other.txt; commit main; put lovable/other.txt L; commit lovable; from --take other.txt; is $code 0 exit; from --decided other.txt; is $code 0 "decided: $(cat out)"; [[ ! -e lovable/other.txt ]] || fail "still in Lovable"; is "$(git -C lovable status --porcelain)" "" status; differ_in_nothing
+  pair_again; git -C lovable rm -q other.txt; commit lovable; put main/other.txt M; commit main; put main/other.txt "not committed"; to --take other.txt; is $code 2 "not committed"; is "$(cat main/other.txt)" "not committed" "the text on disk"
 }
 case_take_changes_only_the_named_file() {
   pair; put lovable/f.txt L; put lovable/other.txt L; commit lovable; put main/f.txt M; put main/other.txt M; commit main
   to --take f.txt; is $code 1 "exit, one conflict is left"; is "$(cat main/f.txt)" L "taken"; is "$(cat main/other.txt)" M "not named"
 }
-case_force_never_deletes() {
+case_force_never_deletes_what_was_changed() {
   pair; put lovable/f.txt L; git -C lovable rm -q other.txt; commit lovable; put main/f.txt M; put main/other.txt M; commit main
   to --force; is $code 1 "exit, the deleted file is still a question"; is "$(cat main/f.txt)" L "taken"; is "$(cat main/other.txt)" M "deleted in Lovable, changed in main"
 }
 case_dry_run_changes_nothing() {
-  pair; put lovable/f.txt L; put lovable/n.txt n; commit lovable; put main/other.txt M; commit main
+  pair; put lovable/f.txt L; put lovable/n.txt n; git -C lovable rm -q src/deep/c.txt; commit lovable; put main/other.txt M; commit main
   local before; before="$(cd main && git status --porcelain && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum)"
   to --dry-run; says "Dry run: nothing was changed."; is "$(cd main && git status --porcelain && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum)" "$before" "production"
 }
@@ -347,7 +422,7 @@ case_decided_for_every_kind_of_answer() {
   put lovable/a.txt L; put lovable/b.txt L; git -C lovable rm -q c.txt; put lovable/d.txt L; commit lovable; put main/a.txt M; put main/b.txt M; put main/c.txt M; git -C main rm -q d.txt; commit main
   from --take a.txt; from --decided a.txt --decided b.txt --decided c.txt --decided d.txt; is $code 0 exit   # GitLab's, Lovable's, stays deleted, stays although deleted there
   is "$(cat lovable/a.txt lovable/b.txt lovable/d.txt | tr '\n' ' ')$(ls lovable/c.txt 2>&1 | grep -c 'No such')" "M L L 1" "Lovable"; from --dry-run; is $code 0 "nothing left to decide"
-  to; is $code 0 "exit to main"; says "update    b.txt"; says "add       d.txt"; says "removed   c.txt"; says "2 to copy, 1 removed in the source, 0 kept, 0 in conflict"
+  to; is $code 0 "exit to main"; says "update    b.txt"; says "add       d.txt"; says "delete    c.txt"; says "2 to copy, 1 to delete, 0 kept, 0 in conflict"
 }
 case_decided_with_links_and_the_executable_bit() {
   pair; put lovable/run.sh x; commit lovable; to; commit main; put lovable/run.sh L; ln -sf f.txt lovable/l; commit lovable; put main/run.sh M; chmod +x main/run.sh; ln -sf other.txt main/l; commit main
@@ -452,8 +527,8 @@ finish() {
   local squash=(); git -C main merge-base --is-ancestor "feature/$1" main || squash=(--squashed "feature/$1")
   git -C lovable switch -q main; git -C lovable pull -q --no-rebase --no-edit || fail "Lovable cannot be pulled"
   git -C lovable merge -q --no-edit "feature/$1" || fail "Lovable main and the branch conflict"
-  from "${squash[@]}"; is $code 0 "bringing the merged main back: $(cat out)"; sed -n 's/^  removed   \(.*\) (deleted in .*/\1/p' out | while IFS= read -r name; do git -C lovable rm -q -- "$name"; done
-  git -C lovable diff --staged --quiet || git -C lovable commit -qm "Bring back main"; from --dry-run "${squash[@]}"; says "0 to copy, 0 removed"
+  from "${squash[@]}"; is $code 0 "bringing the merged main back: $(cat out)"
+  git -C lovable diff --staged --quiet || git -C lovable commit -qm "Bring back main"; from --dry-run "${squash[@]}"; says "0 to copy, 0 to delete"
   git -C lovable push -q origin main || fail "Lovable cannot be pushed"
 }
 
@@ -461,10 +536,10 @@ case_round_with_a_conflict_and_a_review() {
   world; sed -i 's/^3$/3 L/' lovable/f.txt; put lovable/new.txt n; git -C lovable rm -q other.txt; commit lovable; git -C lovable push -q
   elsewhere gitlab "sed -i 's/^20\$/20 M/' f.txt; echo m > m.txt"; git -C main pull -q --ff-only
   bring_in one; is $code 1 "the conflict"; settle f.txt; is "$(grep -c '[LM]$' lovable/f.txt)" 2 "both changes"
-  git -C main switch -qc feature/one; to; says "removed   other.txt"; git -C main rm -q other.txt; git -C main commit -qm "Feature one"; to --ready; is $code 0 ready; git -C main push -q -u origin feature/one
+  git -C main switch -qc feature/one; to; says "delete    other.txt"; git -C main commit -qm "Feature one"; to --ready; is $code 0 ready; git -C main push -q -u origin feature/one
   reviewer one "sed -i 's/^10\$/10 R/' f.txt"; merge_request feature/one; finish one
   is "$(grep -c '[LMR]$' lovable/f.txt)" 3 "all three changes in Lovable"; differ_in_nothing
-  put lovable/f.txt next; commit lovable; to --dry-run; is $code 0 "the next round starts clean"; says "1 to copy, 0 removed in the source, 0 kept"
+  put lovable/f.txt next; commit lovable; to --dry-run; is $code 0 "the next round starts clean"; says "1 to copy, 0 to delete, 0 kept"
 }
 case_round_while_gitlab_is_down() {
   world; put lovable/new.txt n; commit lovable; mv gitlab.git away.git; git -C main fetch -q 2> /dev/null && fail "GitLab should be down"
@@ -486,7 +561,7 @@ case_round_with_a_squashed_request() {
   reviewer four "echo 'L and review' > f.txt; git rm -q page.txt; git checkout -q HEAD~1 -- other.txt"; merge_request feature/four squash
   git -C main switch -q main; git -C main pull -q --ff-only; ! git -C main merge-base --is-ancestor feature/four main || fail "a squash should be visible"
   git -C lovable switch -q main; git -C lovable merge -q --no-edit feature/four; from --dry-run; says "keep      page.txt (only in Lovable)" "without --squashed, the dry run"
-  from --squashed feature/four; is $code 1 "with --squashed"; says "CONFLICT  other.txt"; says "removed   page.txt"; says "update    f.txt"; is "$(cat lovable/f.txt)" "L and review" "the reviewed text"
+  from --squashed feature/four; is $code 1 "with --squashed"; says "CONFLICT  other.txt"; says "delete    page.txt"; says "update    f.txt"; is "$(cat lovable/f.txt)" "L and review" "the reviewed text"
   says_not "Note: nothing of"; from --squashed feature/nothing; is $code 2 "no such branch"; git -C lovable commit -qm "The reviewed text"; from --squashed feature/four --take other.txt; from --decided other.txt; finish four; differ_in_nothing
 }
 case_request_finds_out_how_it_was_merged() {
@@ -497,7 +572,7 @@ case_request_finds_out_how_it_was_merged() {
     # work that was committed on the branch and never pushed is nobody's deletion
     git -C main switch -q feature/req; put lovable/later.txt later; commit lovable; to; git -C main commit -qm "Never pushed"; reviewer req "git rm -q page.txt"; merge_request feature/req $way
     git -C main fetch -q; git -C main switch -q main; git -C main pull -q --ff-only; git -C lovable switch -q main; git -C lovable merge -q --no-edit feature/req
-    from --dry-run --request feature/req; is $code 0 "$way: $(cat out)"; says "removed   page.txt"; says "keep      later.txt (only in Lovable)"; says "1 commit(s) of feature/req were never sent"
+    from --dry-run --request feature/req; is $code 0 "$way: $(cat out)"; says "delete    page.txt"; says "keep      later.txt (only in Lovable)"; says "1 commit(s) of feature/req were never sent"
     if [[ $way == merge ]]; then says "merged with a merge commit"; else says "squashed or rebased"; fi
   done
 }
@@ -508,7 +583,7 @@ case_squashed_with_a_request_that_is_not_merged() {
 case_round_while_lovable_keeps_working() {
   world; put lovable/a.txt a; commit lovable; git -C lovable push -q; bring_in five; send_out five; git -C main push -q -u origin feature/five
   elsewhere github "echo later > later.txt; sed -i 's/^5\$/5 later/' f.txt"; merge_request feature/five; finish five
-  is "$(cat lovable/later.txt)" later "later work"; to --dry-run; is $code 0 exit; says "2 to copy, 0 removed in the source, 0 kept"
+  is "$(cat lovable/later.txt)" later "later work"; to --dry-run; is $code 0 exit; says "2 to copy, 0 to delete, 0 kept"
 }
 case_round_with_a_reviewer_and_then_main_moves() {
   # "Main moved before the merge", item by item. Without item 1 the reviewer's commit was lost without a word.
@@ -530,11 +605,11 @@ case_round_with_a_reviewer_during_the_push() {
   merge_request feature/nine; finish nine; is "$(cat lovable/a.txt)" corrected "the correction"; differ_in_nothing
 }
 case_restored_by_a_reviewer_and_deleted_on_main() {
-  # GitLab main made and deleted a file before the round, a reviewer brings it back on the branch: "removed" is a question, not an order
+  # GitLab main made and deleted a file before the round, a reviewer brings it back on the branch: "delete" is a question, before the run
   world; elsewhere gitlab "echo x > x.txt"; elsewhere gitlab "git rm -q x.txt"; git -C main pull -q --ff-only; put lovable/n.txt n; commit lovable
   bring_in eight; send_out eight; git -C main push -q -u origin feature/eight; reviewer eight "echo x > x.txt"; git -C main pull -q --ff-only; bring_in eight; is "$(cat lovable/x.txt)" x "the reviewer's file"
-  git -C main switch -q main; from --dry-run; says "removed   x.txt (deleted in production)"
-  from --decided x.txt; is $code 0 "the answer is no, keep it"; from --dry-run; says_not "removed   x.txt"; is "$(cat lovable/x.txt)" x "the kept file"
+  git -C main switch -q main; from --dry-run; says "delete    x.txt (deleted in production)"
+  from --decided x.txt; is $code 0 "the answer is no, keep it"; from; says_not "delete    x.txt"; is "$(cat lovable/x.txt)" x "the kept file"
 }
 case_nothing_in_main_names_the_scripts() {
   world; commit lovable; bring_in six; send_out six; ! git -C main grep -nIE 'sync-(from|to)-main|sync-main-repo|internal/sync' > leak || fail "leak: $(cat leak)"
@@ -563,30 +638,30 @@ case_skill_commands_for_a_whole_round() {
   skill "1. Look" 1; is $code 0 "step 1"; says "behind 1]"
   skill "2. Bring" 1; is $code 1 "step 2, dry run with a conflict"; says "add       m.txt"; says "CONFLICT  f.txt"; skill "2. Bring" 2 's/"Bring in ..."/"Bring in main"/'; is $code 0 "step 2, commit"
   from --merge f.txt; skill "3. Conflicts" 1 's/FILE --decided FILE2/f.txt/'; is $code 0 "step 3: $(cat out)"
-  skill "5. Send" 1; is $code 0 "step 5, main"; says_not behind; skill "5. Send" 2; is $code 0 "step 5, dry run"; says "removed   other.txt"
-  skill "5. Send" 3 's/-- FILE .*/-- other.txt/'; is $code 0 "step 5, copy"; skill "5. Send" 4 's/"\.\.\."/"Add new"/'; is $code 0 "step 5: $(cat out)"; says "Ready: feature/skill"
+  skill "5. Send" 1; is $code 0 "step 5, main"; says_not behind; skill "5. Send" 2; is $code 0 "step 5, dry run"; says "delete    other.txt"
+  skill "5. Send" 3; is $code 0 "step 5, copy"; skill "5. Send" 4 's/"\.\.\."/"Add new"/'; is $code 0 "step 5: $(cat out)"; says "Ready: feature/skill"
   git -C main push -q -u origin feature/skill; merge_request feature/skill
-  skill "7. After" 1; is $code 0 "step 7: $(cat out)"; says "merged with a merge commit"; says "0 to copy, 0 removed"
+  skill "7. After" 1; is $code 0 "step 7: $(cat out)"; says "merged with a merge commit"; says "0 to copy, 0 to delete"
   git -C lovable push -q || fail "push of Lovable"; git -C lovable branch -q -d feature/skill || fail "branch -d in Lovable"; git -C main branch -q -d feature/skill || fail "branch -d in GitLab"; differ_in_nothing
 }
 case_skill_commands_while_gitlab_is_down() {
   world; put lovable/new.txt n; commit lovable; git -C lovable push -q; mv gitlab.git away.git
   skill "1. Look" 1; says "does not appear to be a git repository"; local down=('s/git -C "$G" pull --ff-only/git -C "$G" merge --ff-only origin\/main/' 's/^git -C "$G" fetch; //')
   skill "2. Bring" 1 "${down[@]}"; is $code 0 "step 2: $(cat out)"; says "keep      new.txt"
-  skill "5. Send" 2; is $code 0 "step 5, dry run"; skill "5. Send" 3 '/-- FILE/d'; is $code 0 "step 5, copy"; skill "5. Send" 4 "${down[@]}" 's/"\.\.\."/"Add new"/'; is $code 0 "step 5: $(cat out)"; says "Ready: feature/skill"
+  skill "5. Send" 2; is $code 0 "step 5, dry run"; skill "5. Send" 3; is $code 0 "step 5, copy"; skill "5. Send" 4 "${down[@]}" 's/"\.\.\."/"Add new"/'; is $code 0 "step 5: $(cat out)"; says "Ready: feature/skill"
   mv away.git gitlab.git; skill "Production does not answer" 1; is $code 0 "GitLab is back: $(cat out)"; says "Ready: feature/skill"
   git -C main push -q -u origin feature/skill || fail push; merge_request feature/skill; skill "7. After" 1; is $code 0 "step 7: $(cat out)"; differ_in_nothing
 }
 case_skill_commands_when_the_branch_and_main_moved() {
   world; sed -i 's/^3$/3 L/' lovable/f.txt; put lovable/page.txt p; put lovable/plain.txt x; commit lovable; git -C lovable push -q
-  skill "1. Look" 1; skill "2. Bring" 1; is $code 0 "step 2"; skill "5. Send" 2; echo '/links/*' >> main/.gitignore; git -C main commit -qm "Ignore links" -- .gitignore; skill "5. Send" 3 '/-- FILE/d'; skill "5. Send" 4 's/"\.\.\."/"Add a page"/'; is $code 0 "step 5: $(cat out)"; git -C main push -q -u origin feature/skill
+  skill "1. Look" 1; skill "2. Bring" 1; is $code 0 "step 2"; skill "5. Send" 2; echo '/links/*' >> main/.gitignore; git -C main commit -qm "Ignore links" -- .gitignore; skill "5. Send" 3; skill "5. Send" 4 's/"\.\.\."/"Add a page"/'; is $code 0 "step 5: $(cat out)"; git -C main push -q -u origin feature/skill
   reviewer skill "sed -i 's/^10\$/10 R/' f.txt; git rm -q page.txt"; elsewhere gitlab "sed -i 's/^20\$/20 M/' f.txt; echo '*.colleague' >> .gitignore; echo ci > .gitlab-ci.yml"
-  skill "The branch or main moved" 1; is $code 0 "item 1: $(cat out)"; says "update    f.txt"; says "removed   page.txt"; from; git -C lovable rm -q page.txt; git -C lovable commit -qm "Bring in the review"
+  skill "The branch or main moved" 1; is $code 0 "item 1: $(cat out)"; says "update    f.txt"; says "delete    page.txt"; from; git -C lovable commit -qm "Bring in the review"
   skill "The branch or main moved" 2; is $code 1 "item 2"; says "CONFLICT  f.txt"; from --merge f.txt; from --decided f.txt; is $code 0 "deciding f.txt"
   # item 3, inline in the text: a file that travels keeps the side of the branch, a file of GitLab alone is merged by hand
   (cd lovable && git -C "$G" switch -q feature/skill && git -C "$G" merge -q --no-ff --no-commit main) > /dev/null 2>&1; git -C main checkout -q HEAD -- f.txt; printf '%s\n' node_modules '*.ignored' '/links/*' '*.colleague' > main/.gitignore; git -C main add .gitignore
   skill "The branch or main moved" 3 's/ *# when only.*//'; is $code 0 "item 4: $(cat out)"; says "Ready: feature/skill"; is "$(grep -c '[LMR]$' main/f.txt)" 3 "all three changes on the branch"; is "$(tail -2 main/.gitignore | tr '\n' ' ')" "/links/* *.colleague " "both lines in .gitignore"
-  git -C main push -q || fail push; merge_request feature/skill squash; skill "7. After" 1; is $code 0 "step 7: $(cat out)"; says "squashed or rebased"; says "0 to copy, 0 removed"
+  git -C main push -q || fail push; merge_request feature/skill squash; skill "7. After" 1; is $code 0 "step 7: $(cat out)"; says "squashed or rebased"; says "0 to copy, 0 to delete"
   ! git -C main branch -q -d feature/skill 2> /dev/null || true; is "$(cat main/.gitlab-ci.yml)" ci "the pipeline of GitLab"; differ_in_nothing
 }
 

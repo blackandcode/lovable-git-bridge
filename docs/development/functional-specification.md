@@ -51,7 +51,7 @@ Production supplies the complete current state of approved shared files before a
 
 | File category | Production to Lovable | Lovable to production |
 |---|---|---|
-| Shared application source, tests and assets | Include approved additions, edits, renames and deletions. | Include only changes attributable to the selected draft. |
+| Shared application source, tests and assets | Include approved additions, edits, renames and deletions. | Include only changes attributable to the selected draft, with the files that it adds, renames or deletes. |
 | Lovable settings such as `.lovable/` | Preserve the existing Lovable version. | Exclude completely. |
 | Production infrastructure, CI, release configuration | Keep in production unless explicitly approved for sharing. | Preserve production's version. |
 | Environment-specific agent instructions | Keep the local version in each environment. | Keep the local version in each environment. |
@@ -168,6 +168,12 @@ The following are illustrative Acme examples. Each describes an observable accep
 
 **Expected.** Claude opens the PR, enables permitted auto-merge if available and returns the link with the outstanding requirement. “Status” checks current progress. “Resume” continues the same delivery after approval. No duplicate PR is created and no direct push to production main occurs.
 
+#### UC-11 · Production removes a file that Lovable created
+
+**Situation.** Lovable created `calls/proposed-api.yaml`, and it was delivered. The backend team publishes the endpoint and removes the proposal in production. Lovable still has the file.
+
+**Expected.** The next import, or the next delivery, removes the file in Lovable together with the other additions and edits of production. No later delivery restores it. If Lovable changed the file in the meantime, Claude asks whether it is still needed. A developer who wants the file back delivers it again as a draft.
+
 ### 8. Interaction and recovery rules
 
 | Developer intent | Required behavior |
@@ -197,7 +203,7 @@ The actual response must link to the real review, identify any checks that could
 
 ### 10. Acceptance criteria for the skill developer
 
-Demonstrate the primary flow and the ten scenarios above with two authorized test repositories whose histories are unrelated. Start at least two drafts before the first delivery and complete two consecutive delivery cycles. Verify the resulting application contents, production review scope and Git ancestry. Include a restart during acceptance and a repeated request after merge.
+Demonstrate the primary flow and the eleven scenarios above with two authorized test repositories whose histories are unrelated. Start at least two drafts before the first delivery and complete two consecutive delivery cycles. Verify the resulting application contents, production review scope and Git ancestry. Include a restart during acceptance and a repeated request after merge.
 
 The skill is ready when a developer can perform the normal case from the local Lovable clone with a single explicit delivery request, and a production reviewer can process the contribution without learning anything about Lovable's tooling. Any dependence on manual editor actions, external access, paid testing or provider-specific permissions must be documented.
 

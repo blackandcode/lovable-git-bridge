@@ -1,6 +1,6 @@
 """Lovable Git Bridge: delivers reviewed Lovable drafts to a production repository, and brings production back."""
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 class BridgeError(Exception):

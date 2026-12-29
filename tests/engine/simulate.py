@@ -81,14 +81,14 @@ def decide(s, d, s_old, d_old, rule="new"):
         if d is None:
             return "keep" if s_known else "add"
         if s is None:
-            return "removed" if d_known else "keep"
+            return "delete" if d_known else "keep"
         return "update" if d_known else "keep" if s_known else "changed in both"
     if d is None and not d_old:
         return "add"
     if s is None and not s_old:
         return "keep"
     if only_other_moved(d, d_old, s_old):
-        return "removed" if s is None else "add" if d is None else "update"
+        return "delete" if s is None else "add" if d is None else "update"
     if only_other_moved(s, s_old, d_old):
         return "keep"
     if d in s_old or s in d_old:
@@ -326,23 +326,22 @@ class MemoryWorld:
     def __init__(self, rule):
         self.lovable, self.main, self.rule = MemoryRepo(), MemoryRepo(), rule
 
-    def sync(self, direction, take=(), squashed=None):
+    def sync(self, direction, take=(), squashed=None, dry_run=False):
         source, target = (self.lovable, self.main) if direction == "to" else (self.main, self.lovable)
-        copied, removed, conflicts, kept = [], [], {}, []
+        copied, deleted, conflicts, kept = [], [], {}, []
         for path in sorted(source.paths() | target.paths()):
             s, d = source.read(path), target.read(path)
             s_old, d_old = source.history(path, squashed), target.history(path)
             action = decide(s, d, s_old, d_old, self.rule)
-            if action in ("add", "update") or path in take:
-                target.write(path, s)
-                copied.append(path)
-            elif action == "removed":
-                removed.append(path)
+            if action in ("add", "update", "delete") or path in take:
+                if not dry_run:
+                    target.write(path, s)
+                (deleted if s is None else copied).append(path)
             elif action == "keep":
                 kept.append(path)
             elif action != "same":
                 conflicts[path] = (action, certain_base(s_old, d_old) if action == "changed in both" else None)
-        return copied, removed, conflicts, kept
+        return copied, deleted, conflicts, kept
 
     def merge(self, path, base):
         """--merge: the merged text in Lovable, or None when places are left to decide."""
@@ -370,19 +369,19 @@ class RealWorld:
             raise Problem(f"the script failed with {options}:\n{run.stdout}{run.stderr}")
         return run
 
-    def sync(self, direction, take=(), squashed=None):
-        run = self.run(direction, *(part for path in take for part in ("--take", path)), *(["--squashed", squashed] if squashed else []))
+    def sync(self, direction, take=(), squashed=None, dry_run=False):
+        run = self.run(direction, *(part for path in take for part in ("--take", path)), *(["--squashed", squashed] if squashed else []), *(["--dry-run"] if dry_run else []))
         if squashed and "is compared as if it had been merged" not in run.stdout:
             raise Problem(f"--squashed was ignored:\n{run.stdout}")
         copied = [path for pair in re.findall(r"^  (?:add|update) +(.+)$|^  take +(.+) \([^()]*\)$", run.stdout, re.M) for path in pair if path]
         kept = re.findall(r"^  keep +(.+) \([^()]*\)$", run.stdout, re.M)
-        removed = re.findall(r"^  removed +(.+) \(deleted in [^)]*\)$", run.stdout, re.M)
+        deleted = re.findall(r"^  delete +(.+) \([^()]*\)$", run.stdout, re.M)
         conflicts = {}
         for path, why in re.findall(r"^  CONFLICT  (.+) \(([^()]*)\)$", run.stdout, re.M):
             action = "went back" if why.startswith("one side") else "deleted and changed" if why.startswith("deleted") else why
             commit = re.search(rf"^  {re.escape(path)}: changed in both\n.*\n    last common +git -C .+ show '?([0-9a-f]+):", run.stderr, re.M)
             conflicts[path] = (action, self.lovable.read(path, commit[1]) if commit else None)
-        return copied, removed, conflicts, kept
+        return copied, deleted, conflicts, kept
 
     def merge(self, path, _base):
         clean = self.run("from", "--merge", path, ok=(0, 1)).stdout
@@ -413,10 +412,10 @@ class Rounds:
         self.decided = set()  # the files in conflict that a person or a merge settled in Lovable
         self.seen = {}  # (repository, branch) -> path -> every content a person on that branch can go back to
 
-    def sync(self, direction, take=(), squashed=None):
-        copied, removed, conflicts, kept = self.w.sync(direction, take, squashed)
-        self.answers.append((direction, sorted(take), sorted(copied), sorted(removed), sorted(conflicts.items()), sorted(kept)))
-        return copied, removed, conflicts, kept
+    def sync(self, direction, take=(), squashed=None, dry_run=False):
+        copied, deleted, conflicts, kept = self.w.sync(direction, take, squashed, dry_run)
+        self.answers.append((direction, dry_run, sorted(take), sorted(copied), sorted(deleted), sorted(conflicts.items()), sorted(kept)))
+        return copied, deleted, conflicts, kept
 
     def pick(self, ours, theirs):
         """A person decides. The answer depends on the question only, so it is the same in memory and for real."""
@@ -458,17 +457,18 @@ class Rounds:
         lovable, main = self.w.lovable, self.w.main
         ours, theirs = lovable.snapshot(), main.snapshot()
         past = {path: (lovable.history(path), main.history(path, squashed)) for path in NAMES}
-        copied, removed, conflicts, _ = self.sync("from", squashed=squashed)
-        if copied:
+        _, deleted, _, _ = self.sync("from", squashed=squashed, dry_run=True)
+        # Before the run, the developer keeps a file that somebody else still wants
+        wanted = sorted(path for path in deleted if merge3(base.get(path), ours[path], None, self.pick) is not None)
+        if wanted:
+            self.w.decided(wanted)
+        copied, deleted, conflicts, _ = self.sync("from", squashed=squashed)
+        if set(deleted) & set(wanted):
+            raise Problem(f"deleted, although the decision was to keep it: {deleted}")
+        conflicts = {path: found for path, found in conflicts.items() if path not in wanted}  # can stay listed as "went back"
+        if copied or deleted:
             lovable.finish_commit("Bring in")
-        settle, gone = [], []
-        for path in removed:  # the developer is asked, and says no when somebody else still wants the file
-            wanted = merge3(base.get(path), ours[path], None, self.pick) is not None
-            (settle if wanted else gone).append(path)
-        if gone:
-            for path in gone:
-                lovable.write(path, None)
-            lovable.commit("Remove what the main repo removed")
+        settle = []
         for path, (reason, found) in conflicts.items():
             b, o, t = base.get(path), ours.get(path), theirs.get(path)
             if reason == "changed in both" and found is not None:
@@ -487,13 +487,13 @@ class Rounds:
             settle.append(path)
         if settle:
             self.w.decided(sorted(settle))
-        self.decided |= set(settle)
+        self.decided |= {*settle, *wanted}
         self.check("bring in", base, ours, theirs, lovable.snapshot(), past)
 
     def send_out(self, moved=False):
         """To the main repo's feature branch. Whatever is still listed must have been decided before."""
         lovable, main = self.w.lovable, self.w.main
-        _, removed, conflicts, kept = self.sync("to")
+        _, _, conflicts, kept = self.sync("to")
         left = {**{path: "newer or deleted in the main repo" for path in kept}, **{path: reason for path, (reason, _) in conflicts.items()}}
         for path, reason in left.items():
             if path in self.decided and reason == "went back":
@@ -503,19 +503,11 @@ class Rounds:
             self.count["asked"] += 1  # several people went back to older versions; Lovable has everything by now
         if not moved or not main_is_merging(main):
             main.finish_commit("Feature")
-        take = [path for path in left if lovable.read(path) is not None]
-        gone = [*removed, *(path for path in left if lovable.read(path) is None)]
-        if moved and (take or gone):
+        if moved and main_is_merging(main):
             main.finish_commit("Merge main")
-        if take:
-            self.sync("to", take=take)
+        if left:
+            self.sync("to", take=list(left))
             main.finish_commit("Decided")
-        if gone:
-            for path in gone:
-                main.write(path, None)
-            main.commit("Remove")
-        if moved and not (take or gone) and main_is_merging(main):
-            main.finish_commit("Merge main")
         rest = self.sync("to")
         if any(rest) or self.present(main.snapshot()) != self.present(lovable.snapshot()):
             raise Problem(f"after sending out the two sides differ: {rest}\n  Lovable {lovable.snapshot()}\n  main    {main.snapshot()}")
@@ -597,9 +589,9 @@ class Rounds:
         self.check("Lovable main takes the branch", before, kept_working, sent, lovable.snapshot())
         self.bring_in(sent, squashed)
 
-        copied, removed, conflicts, _ = self.sync("from", squashed=squashed)
-        if copied or any(path not in self.decided for path in [*removed, *conflicts]):
-            raise Problem(f"a finished round still has work to bring in: {copied} {removed} {conflicts}")
+        copied, deleted, conflicts, _ = self.sync("from", squashed=squashed)
+        if copied or deleted or any(path not in self.decided for path in conflicts):
+            raise Problem(f"a finished round still has work to bring in: {copied} {deleted} {conflicts}")
         self.decided = set()
         return main.snapshot()
 

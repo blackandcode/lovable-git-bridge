@@ -273,6 +273,36 @@ class Specification(Case):
         w.bridge("finish")
         self.same()
 
+    def test_UC_11_production_removes_a_file_that_lovable_created(self):
+        """Lovable proposes an endpoint, the backend publishes it and removes the proposal."""
+        w, proposal = self.w, "calls/proposed-api.yaml"
+        for name, imported in (("One", True), ("Two", False)):  # with an import of its own, and as part of the next delivery
+            w.draft(f"Propose {name}", {proposal: f"openapi: 3\ntitle: {name}\n"})
+            w.deliver(f"Propose {name}", f"feature/propose-{name.lower()}")
+            w.bridge("review")
+            w.bridge("finish")
+            self.assertIsNotNone(w.read("production.git", proposal))
+            w.production_changes({proposal: None, f"src/published{name}.ts": "x\n", "src/api.ts": w.read("production.git", "src/api.ts") + f"// published {name}\n"}, "The endpoint is published")
+            if imported:
+                self.assertIn("1 new, 1 changed, 1 deleted", w.bridge("import"))
+                self.assertIsNone(w.read("github.git", proposal))
+                w.lovable_push(FILTERS)
+                w.bridge("start", "The week", "--everything")
+                w.bridge("branch", "feature/week")
+                w.commit_feature()
+                w.bridge("check")
+                w.bridge("submit", "--title", "The week", "--merge", "now")
+            else:
+                w.draft("Export", EXPORT)
+                w.deliver("Export", "feature/export")
+            w.bridge("review")
+            w.bridge("finish")
+            self.assertEqual(w.request_files(len(w.requests())), ["src/filters.tsx"] if imported else ["src/export.ts"])
+            self.assertIsNone(w.read("production.git", proposal))
+            self.assertIsNone(w.read("github.git", proposal))
+            self.assertIsNotNone(w.read("github.git", f"src/published{name}.ts"))
+            self.same()
+
 
 class OnGitLab(Case):
     host = "gitlab"
@@ -880,6 +910,29 @@ class Mergers(Case):
         w.production_changes({"src/layout.tsx": None})
         w.bridge("import")
         self.assertIsNone(w.read("github.git", "src/layout.tsx"))
+
+    def test_files_that_were_deleted_before_the_project_was_connected(self):
+        w = self.w
+        w.production_changes({"src/layout.tsx": None})
+        w.lovable_push({"docs/guide.md": None})
+        w.bridge("adopt", "--again")
+        for side in ("lovable", "production"):
+            w.git(w.root / side, "pull", "-q", "--ff-only")
+        out = w.bridge("engine", "from", "--dry-run")  # the engine reads the same from the histories
+        self.assertIn("delete    src/layout.tsx (deleted in production)", out)
+        self.assertIn("keep      docs/guide.md (deleted in Lovable)", out)
+        w.bridge("import")
+        self.assertIsNone(w.read("github.git", "src/layout.tsx"))
+        self.assertIsNone(w.read("github.git", "docs/guide.md"))
+        w.bridge("start", "The week", "--everything")
+        w.bridge("branch", "feature/week")
+        w.commit_feature()
+        w.bridge("check")
+        w.bridge("submit", "--title", "The week", "--merge", "now")
+        w.bridge("review")
+        w.bridge("finish")
+        self.assertEqual(w.request_files(1), ["docs/guide.md"])
+        self.same()
 
     def test_main_moves_while_the_request_is_open(self):
         w = self.w

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Copies the shared files between a Lovable repository and a production repository, and decides from the two histories
-# alone what may be overwritten. It is the first generation of the bridge. The normal way records its starting points and
-# does not need this; it is kept for cases in which no starting point is known. See PROCEDURE.md.
+# Brings the shared files of a Lovable repository and a production repository together, new, changed and deleted ones, and
+# decides from the two histories alone what may be overwritten or deleted. It is the first generation of the bridge. The
+# normal way records its starting points and does not need this; it is kept for cases in which no starting point is known.
+# See PROCEDURE.md.
 # Started by: lovable-git-bridge engine from|to. Needs bash 4.4+, git and rsync (on Windows: WSL).
 # After every change here run: bash tests/engine/run-cases.sh
 set -euo pipefail
@@ -17,8 +18,9 @@ Usage: lovable-git-bridge engine from [options]   production -> Lovable
 
   --dry-run          show the plan, change nothing
   --take FILE        take the source version of this one file, although it is in conflict or newer
-                     in the destination
-  --force            take the source version of every file in conflict; prefer --take
+                     in the destination. If the source deleted the file, it is deleted
+  --force            take the source version of every file in conflict; prefer --take. A file that
+                     one side deleted and the other changed stays a question
 
   Only from production, to settle a conflict in Lovable:
   --merge FILE       write the merge of both versions into Lovable, for you to check
@@ -32,15 +34,15 @@ Usage: lovable-git-bridge engine from [options]   production -> Lovable
   --ready            check whether its feature branch can be pushed
 
 --take, --merge and --decided can be repeated. Pull both repos first. Only --decided commits; what
-is copied is staged: look at it with git diff --staged, then commit it.
+is copied or deleted is staged: look at it with git diff --staged, then commit it.
 What is never copied: lovable-git-bridge project show.
 
-A file is copied only when the destination has nothing of its own to lose: its version is an
-earlier one of the source, and it never had a later one. Otherwise it is left alone:
+A file is copied or deleted only when the destination has nothing of its own to lose: its version
+is an earlier one of the source, and it never had a later one. Otherwise it is left alone:
   newer in the destination   kept; sync in the other direction to get it
   conflict, exit code 1      changed in both, deleted in one and changed in the other, or back to
                              an older version in one of them
-Files are never deleted: those the source has deleted are listed for you to remove.
+A file that only the destination ever had is kept. One that is not committed there is never deleted.
 
 Exit codes: 0 done, 1 conflicts or places to decide are left, 2 stopped by an error.
 TXT
@@ -196,6 +198,10 @@ patiently() {
 
 block='/^<!-- LOVABLE:BEGIN -->/,/^<!-- LOVABLE:END -->/'
 without_block() { sed "${block}d" | sed '/./,$!d'; } # also drops the empty lines left at the top
+nothing="$(git hash-object --stdin < /dev/null)"
+# only_block <hash of a whole AGENTS.md> <hash of it without the block>: it holds nothing else. Between the two repos such
+# a file counts as gone, so that a deletion can travel and the block still stays in Lovable
+only_block() { [[ "$2" == "$nothing" && "$1" != "$nothing" ]]; }
 
 for repo in "$lovable" "$main"; do
   [[ ! -L "$repo/AGENTS.md" ]] || die "$repo/AGENTS.md is a link; the engine would write or read whatever it points at"
@@ -236,7 +242,9 @@ on_disk() {
     mode=120000 hash="$(readlink -n "$file" | git hash-object --stdin)"
   elif [[ -f "$file" ]]; then
     [[ ! -x "$file" ]] || mode=100755
-    if [[ "$2" == AGENTS.md ]]; then hash="$(without_block < "$file" | git hash-object --stdin)"
+    if [[ "$2" == AGENTS.md ]]; then
+      hash="$(without_block < "$file" | git hash-object --stdin)"
+      if only_block "$(git hash-object --stdin < "$file")" "$hash"; then echo gone; return; fi
     else hash="$(git -C "$1" hash-object -- "$2")"; fi
   else
     echo gone; return
@@ -267,11 +275,15 @@ scan() {
 
 # version_in <repo> <commit> <path>: the version of a file in a commit
 version_in() {
-  local entry mode hash
+  local entry mode hash rest
   entry="$(git -C "$1" ls-tree "$2" -- ":(literal)$3")"
   [[ -n "$entry" ]] || { echo gone; return; }
   read -r mode _ hash _ <<< "$entry"
-  [[ "$3" != AGENTS.md ]] || hash="$(git -C "$1" cat-file blob "$hash" | without_block | git hash-object --stdin)"
+  if [[ "$3" == AGENTS.md ]]; then
+    rest="$(git -C "$1" cat-file blob "$hash" | without_block | git hash-object --stdin)"
+    if only_block "$hash" "$rest"; then echo gone; return; fi
+    hash="$rest"
+  fi
   echo "$mode:$hash"
 }
 
@@ -293,6 +305,7 @@ history() {
     elif [[ "$path" == AGENTS.md ]]; then
       [[ -n "${agents["$hash"]-}" ]] || agents["$hash"]="$(git -C "$repo" cat-file blob "$hash" | without_block | git hash-object --stdin)"
       version="$mode:${agents["$hash"]}"
+      if only_block "$hash" "${agents["$hash"]}"; then version=gone; fi
     else version="$mode:$hash"; fi
     history_out["$path"]="${history_out["$path"]-|}$version|"
   done < "$work/log"
@@ -368,6 +381,9 @@ if (( ${#decided[@]} )); then
     elif [[ "$version" != gone ]]; then hash="$(incoming "$path" | git -C "$lovable" hash-object -w --stdin --path="$path")"; fi
     entry "$work/theirs" "$version" "$hash" "$path"
     version="$(on_disk "$lovable" "$path")" hash=""
+    if [[ "$path" == AGENTS.md && "$version" == gone && -f "$lovable/$path" ]]; then # only the block is left, and it stays in Lovable
+      if [[ -x "$lovable/$path" ]]; then version=100755:block; else version=100644:block; fi
+    fi
     if [[ "$version" == 120000:* ]]; then hash="$(readlink -n "$lovable/$path" | git -C "$lovable" hash-object -w --stdin)"
     elif [[ "$version" != gone ]]; then hash="$(git -C "$lovable" hash-object -w -- "$path")"; fi
     entry "$work/mine" "$version" "$hash" "$path"
@@ -417,17 +433,30 @@ in_the_way() {
     part="${part%/*}"
     if [[ -L "$dst/$part" ]] || [[ -e "$dst/$part" && ! -d "$dst/$part" ]]; then echo "$part is not a folder in $dst_name"; return; fi
   done
-  if [[ "${dst_now["$1"]:-gone}" == gone ]] && [[ -e "$dst/$1" || -L "$dst/$1" ]]; then echo "a file with this name that git ignores is in $dst_name"; return; fi
+  if [[ "${dst_now["$1"]:-gone}" == gone ]] && [[ -e "$dst/$1" || -L "$dst/$1" ]] && [[ "$1" != AGENTS.md || "$(on_disk "$dst" "$1")" != gone ]]; then echo "a file with this name that git ignores is in $dst_name"; return; fi
   # git can be told to hide changes (skip-worktree, assume-unchanged), and an editor can save at any time
   now="$(on_disk "$dst" "$1")"
   [[ "$now" == "${dst_now["$1"]:-gone}" ]] || { echo "it was changed in $dst_name, and git does not show that"; return; }
   now="$(git -C "$dst" status --porcelain --untracked-files=no --no-renames -- ":(literal)$1")"
   [[ ! "$now" =~ ^[MADTU][MDTU] ]] || { echo "another text of it is staged in $dst_name than the one on disk"; return; }
+  if [[ "${src_now["$1"]:-gone}" == gone ]]; then # to be deleted here; what the source still has on disk is not in its git
+    git_has "$1" || echo "it is not committed in $dst_name"
+    return
+  fi
   now="$(on_disk "$src" "$1")"
-  [[ "$now" == "${src_now["$1"]:-gone}" ]] || echo "it was changed in $src_name, and git does not show that"
+  [[ "$now" == "${src_now["$1"]}" ]] || echo "it was changed in $src_name, and git does not show that"
 }
 
-copy=() removed=() keep=() conflicts=()
+# git_has <path>: the destination has committed this version of the file, or takes it over in a merge that is not committed yet
+git_has() {
+  local commit
+  for commit in HEAD MERGE_HEAD; do
+    if git -C "$dst" rev-parse -q --verify "$commit^{commit}" > /dev/null && [[ "$(version_in "$dst" "$commit" "$1")" == "${dst_now["$1"]:-gone}" ]]; then return 0; fi
+  done
+  return 1
+}
+
+copy=() delete=() keep=() conflicts=()
 declare -A why=() by_hand=()
 keep() { keep+=("$1"); why["$1"]="$2"; }
 conflict() { conflicts+=("$1"); why["$1"]="$2"; }
@@ -441,7 +470,7 @@ for path in "${all[@]}"; do
   if [[ "$d" == gone && -z "$d_old" ]]; then action=add
   elif [[ "$s" == gone && -z "$s_old" ]]; then keep "$path" "only in $dst_name"
   elif only_other_moved "$d" "$d_old" "$s_old"; then
-    if [[ "$s" == gone ]]; then echo "  removed   $path (deleted in $src_name)"; removed+=("$path")
+    if [[ "$s" == gone ]]; then action=delete
     elif [[ "$d" == gone ]]; then action=add
     else action=update; fi
   elif only_other_moved "$s" "$s_old" "$d_old"; then
@@ -456,6 +485,7 @@ for path in "${all[@]}"; do
   if [[ -n "$action" ]]; then
     obstacle="$(in_the_way "$path")"
     if [[ -n "$obstacle" ]]; then conflict "$path" "$obstacle"; by_hand["$path"]=1
+    elif [[ "$action" == delete ]]; then echo "  delete    $path (deleted in $src_name)"; delete+=("$path")
     else printf '  %-9s %s\n' "$action" "$path"; copy+=("$path"); fi
   fi
 done
@@ -487,11 +517,11 @@ committed() {
   [[ -z "$state" ]] || die "$1 has uncommitted changes in $dst_name; commit them first"
 }
 
-# --take and --force: overwrite these files with the source version.
+# --take and --force: these files get the source version. Only --take also deletes.
 if (( force || ${#take[@]} )); then
   for path in "${!take[@]}"; do
     [[ "${src_now["$path"]:-gone}" != "${dst_now["$path"]:-gone}" ]] || die "--take $path: the two repos do not differ in a file with this name"
-    [[ "${src_now["$path"]:-gone}" != gone ]] || die "--take $path: not in $src_name; to agree with that, delete it in $dst_name yourself"
+    [[ "${src_now["$path"]:-gone}" != gone || -n "${src_old["$path"]-}" ]] || die "--take $path: $src_name never had this file; if it is not wanted, delete it in $dst_name yourself"
     obstacle="$(in_the_way "$path")"
     [[ -z "$obstacle" ]] || die "--take $path: $obstacle; clear that by hand first"
   done
@@ -504,12 +534,15 @@ if (( force || ${#take[@]} )); then
   }
   left=(); for path in "${conflicts[@]}"; do takes "$path" conflict || left+=("$path"); done; conflicts=("${left[@]}")
   left=(); for path in "${keep[@]}"; do takes "$path" keep || left+=("$path"); done; keep=("${left[@]}")
-  for path in "${taken[@]}"; do echo "  take      $path (${why["$path"]})"; copy+=("$path"); done
+  for path in "${taken[@]}"; do
+    if [[ "${src_now["$path"]:-gone}" == gone ]]; then echo "  delete    $path (${why["$path"]})"; delete+=("$path")
+    else echo "  take      $path (${why["$path"]})"; copy+=("$path"); fi
+  done
 fi
 
 if [[ "$direction" == from ]]; then
   # Earlier entries stay: a file that is settled on disk is not open any more, and still waits for --decided
-  for path in "${removed[@]}" "${conflicts[@]}" "${!take[@]}"; do listed["$path"]="${src_now["$path"]:-gone}"; done
+  for path in "${delete[@]}" "${conflicts[@]}" "${!take[@]}"; do listed["$path"]="${src_now["$path"]:-gone}"; done
   remember listed listed
 fi
 
@@ -545,7 +578,7 @@ for path in "${keep[@]}"; do echo "  keep      $path (${why["$path"]})"; done
 for path in "${conflicts[@]}"; do echo "  CONFLICT  $path (${why["$path"]})"; done
 
 echo
-echo "${#copy[@]} to copy, ${#removed[@]} removed in the source, ${#keep[@]} kept, ${#conflicts[@]} in conflict"
+echo "${#copy[@]} to copy, ${#delete[@]} to delete, ${#keep[@]} kept, ${#conflicts[@]} in conflict"
 
 # Nothing that names this tooling reaches production.
 if [[ "$direction" == to ]] && (( ${#copy[@]} )); then
@@ -564,7 +597,7 @@ fi
 
 if (( ready )); then
   problems=()
-  (( ${#copy[@]} + ${#removed[@]} + ${#keep[@]} + ${#conflicts[@]} == 0 )) || problems+=("the two repos still differ in the files above")
+  (( ${#copy[@]} + ${#delete[@]} + ${#keep[@]} + ${#conflicts[@]} == 0 )) || problems+=("the two repos still differ in the files above")
   git -C "$main" status --porcelain --untracked-files=all > "$work/status"
   [[ ! -s "$work/status" ]] || problems+=("production has files that are not committed")
   if git -C "$main" rev-parse -q --verify origin/$target >/dev/null; then
@@ -591,12 +624,14 @@ fi
 
 # --- Apply --------------------------------------------------------------------
 
-# replaced <path>: the hash of the text that the copy has just replaced
+# replaced <path>: the hash of the text that has just been replaced or deleted
 replaced() {
-  local file="$work/replaced/$1"
+  local file="$work/replaced/$1" rest
   if [[ ! -e "$file" && ! -L "$file" ]]; then echo gone
   elif [[ -L "$file" ]]; then readlink -n "$file" | git hash-object --stdin
-  elif [[ "$1" == AGENTS.md ]]; then without_block < "$file" | git hash-object --stdin
+  elif [[ "$1" == AGENTS.md ]]; then
+    rest="$(without_block < "$file" | git hash-object --stdin)"
+    if only_block "$(git hash-object --stdin < "$file")" "$rest"; then echo gone; else echo "$rest"; fi
   else git -C "$dst" hash-object --path="$1" -- "$file"; fi
 }
 
@@ -611,11 +646,23 @@ else
   fi
   git -C "$dst" diff --staged --name-only --no-renames -z > "$work/files"
   declare -A part_of_sync=()
-  for path in "${copy[@]}"; do part_of_sync["$path"]=1; done
+  for path in "${copy[@]}" "${delete[@]}"; do part_of_sync["$path"]=1; done
   while IFS= read -r -d '' path; do
     [[ -n "${part_of_sync["$path"]-}" || "${src_now["$path"]:-gone}" == "${dst_now["$path"]:-gone}" ]] || echo "Note: $path was staged in $dst_name before; the next commit takes it along"
   done < "$work/files"
   mkdir -p "$work/replaced"
+  # Deleted files are moved away first, so that a text that somebody saves in this moment is found below
+  for path in "${delete[@]}"; do
+    if [[ "$path" == AGENTS.md ]] && grep -q '^<!-- LOVABLE:BEGIN -->' "$dst/AGENTS.md"; then
+      cp "$dst/AGENTS.md" "$work/replaced/AGENTS.md"
+      sed -n "${block}p" "$work/replaced/AGENTS.md" > "$dst/AGENTS.md"
+      continue
+    fi
+    part="$path"
+    [[ "$path" != */* ]] || mkdir -p "$work/replaced/${path%/*}"
+    mv -- "$dst/$path" "$work/replaced/$path"
+    while [[ "$part" == */* ]]; do part="${part%/*}"; rmdir -- "$dst/$part" 2> /dev/null || break; done # git knows no empty folders
+  done
   files=()
   for path in "${copy[@]}"; do
     if [[ "$path" == AGENTS.md ]]; then
@@ -630,9 +677,9 @@ else
   if (( ${#files[@]} )); then
     printf '%s\0' "${files[@]}" | rsync -lE --ignore-times --backup --backup-dir="$work/replaced" --from0 --files-from=- "$src/" "$dst/"
   fi
-  for path in "${copy[@]}"; do
+  for path in "${delete[@]}" "${copy[@]}"; do
     now="$(on_disk "$dst" "$path")"
-    [[ "$now" == "${src_now["$path"]}" ]] || die "$path was not copied correctly; look at git -C $dst status"
+    [[ "$now" == "${src_now["$path"]:-gone}" ]] || die "$path was not copied or deleted correctly; look at git -C $dst status"
     planned="${dst_now["$path"]:-gone}"
     now="$(replaced "$path")"
     if [[ "$now" != "${planned#*:}" ]]; then
@@ -641,24 +688,24 @@ else
       die "$path was changed in $dst_name while the engine ran; the text that was there is in $saved"
     fi
   done
-  if (( ${#copy[@]} )); then
-    # Exactly the copied files, so that a commit takes along nothing else that lies there
-    printf '%s\0' "${copy[@]}" > "$work/files"
-    patiently /dev/null -C "$dst" --literal-pathspecs add -f --pathspec-from-file="$work/files" --pathspec-file-nul ||
-      die "the files above are copied, but not staged, because another git program holds the index of $dst_name; stage them yourself with git add -f"
+  if (( ${#copy[@]} + ${#delete[@]} )); then
+    # Exactly these files, so that a commit takes along nothing else that lies there
+    : > "$work/files"; : > "$work/gone"
+    if (( ${#copy[@]} )); then printf '%s\0' "${copy[@]}" > "$work/files"; fi
+    for path in "${delete[@]}"; do
+      if [[ -f "$dst/$path" ]]; then printf '%s\0' "$path" >> "$work/files"; else printf '%s\0' "$path" >> "$work/gone"; fi # AGENTS.md with its block
+    done
+    { [[ ! -s "$work/gone" ]] || patiently "$work/gone" -C "$dst" update-index --force-remove -z --stdin; } &&
+      { [[ ! -s "$work/files" ]] || patiently /dev/null -C "$dst" --literal-pathspecs add -f --pathspec-from-file="$work/files" --pathspec-file-nul; } ||
+      die "the files above are copied or deleted, but not staged, because another git program holds the index of $dst_name; stage them yourself with git add -f, and git rm --cached for the deleted ones"
     if [[ "$direction" == from ]] && (( ${#take[@]} )); then
-      for path in "${!take[@]}"; do used["$path"]="${src_now["$path"]}"; done
+      for path in "${!take[@]}"; do used["$path"]="${src_now["$path"]:-gone}"; done
       remember used used
     fi
-    echo "Copied, compared and staged. Look at git -C $dst diff --staged, then commit without -a."
+    echo "${#copy[@]} copied and ${#delete[@]} deleted, compared and staged. Look at git -C $dst diff --staged, then commit without -a."
     if [[ " ${copy[*]} " == *" bun.lock "* ]]; then echo "Dependencies changed: run bun install there."; fi
+    if (( ${#delete[@]} && ${#by_hand[@]} )); then echo "Run it again: what stood in the way of another file may be deleted now."; fi
   fi
-fi
-
-if (( ${#removed[@]} )); then
-  echo
-  echo "Deleted in $src_name but still in $dst_name. Nothing was removed; check them and delete them yourself:"
-  printf '  %s\n' "${removed[@]}"
 fi
 
 # quoted <text>: ready to paste into a shell, and readable when it holds letters like ћ or č
